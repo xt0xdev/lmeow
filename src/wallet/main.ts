@@ -246,7 +246,16 @@ async function cmdHistory(params: Params, client: NodeClient, file: string): Pro
   for (const h of items) {
     const out = h.from === me;
     const where = h.height === null ? 'waiting' : `block ${h.height}`;
-    const line = out ? `sent ${formatAmount(h.amount)} to ${h.to}, fee ${formatAmount(h.fee)}` : `got ${formatAmount(h.amount)} from ${h.from}`;
+    const tokenMove = h.type === 5 || h.type === 6 || h.type === 7;
+    const line = tokenMove
+      ? h.type === 5
+        ? `launched a token with supply ${h.amount}, fee ${formatAmount(h.fee)}`
+        : out
+          ? `sent token amount ${h.amount} to ${h.to}, fee ${formatAmount(h.fee)}`
+          : `got token amount ${h.amount} from ${h.from}`
+      : out
+        ? `sent ${formatAmount(h.amount)} to ${h.to}, fee ${formatAmount(h.fee)}`
+        : `got ${formatAmount(h.amount)} from ${h.from}`;
     console.log(`${where.padEnd(13)} ${line}${h.memo ? `  note: ${h.memo}` : ''}`);
     console.log(`${''.padEnd(13)} id ${h.txid}`);
   }

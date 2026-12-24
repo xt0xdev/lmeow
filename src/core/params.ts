@@ -54,6 +54,15 @@ export interface Params {
   // Policy, not consensus: the mempool, templates, wallet and pool ask for at least this many paws per transaction byte.
   minFeePerByte: bigint;
 
+  // Token launches. null: token transactions are refused. A number S: blocks at height S and above accept them.
+  tokenSwitchHeight: number | null;
+  maxTokenTickerBytes: number;
+  maxTokenNameBytes: number;
+  maxTokenDecimals: number;
+  // Extra LMEOW, on top of the byte fee, paid to the miner of a token launch.
+  tokenCreateFee: bigint;
+  maxTokenCreatesPerBlock: number;
+
   difficultyWindow: number;
   medianTimeSpan: number;
   futureTimeLimit: number;
@@ -97,6 +106,12 @@ const shared = {
   maxBlockBodyBytes: 4_000_000,
   maxMemoBytes: 80,
   minFeePerByte: 1_000n,
+  tokenSwitchHeight: 1,
+  maxTokenTickerBytes: 8,
+  maxTokenNameBytes: 32,
+  maxTokenDecimals: 8,
+  tokenCreateFee: 1n * COIN,
+  maxTokenCreatesPerBlock: 20,
   difficultyWindow: 90,
   medianTimeSpan: 11,
   maxReorgDepth: 10,
@@ -203,6 +218,11 @@ export function checkAuxSwitchHeight(params: Params): void {
 // True when a block at this height follows the merged mining rules and the difficulty guard.
 export function auxEraAt(params: Params, height: number): boolean {
   return params.auxSwitchHeight !== null && height >= params.auxSwitchHeight;
+}
+
+// True when a block at this height accepts token launches and token transfers.
+export function tokenEraAt(params: Params, height: number): boolean {
+  return params.tokenSwitchHeight !== null && height >= params.tokenSwitchHeight;
 }
 
 export function getParams(name: NetworkName): Params {

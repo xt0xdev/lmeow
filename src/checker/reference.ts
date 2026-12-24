@@ -5,7 +5,7 @@
 // Protocol 2 (a switch height): the block reader and the header rule are this file's own copy of
 // the rule (readBlock, judgeHeader, guardDifficulty), written from docs/design/MERGED_MINING_WP3_ORDER.md
 // and tested against src/core. They call only the node's hash, work, proof and base difficulty functions.
-import type { Account, Block, BlockHeader, Bytes, Params, StateDelta, StateReader, Tx } from '../core/index.ts';
+import type { Account, Block, BlockHeader, Bytes, Params, StateDelta, StateReader, Token, Tx } from '../core/index.ts';
 import {
   ConsensusError,
   GUARD_GRACE_T,
@@ -25,6 +25,10 @@ import {
   genesisState,
   isBackupTx,
   isRelease,
+  lmeowCredit,
+  lmeowDebit,
+  needsStoredKey,
+  storesEverydayKey,
   medianTimePast,
   nextDifficulty,
   parseAuxPow,
@@ -181,6 +185,8 @@ interface Undo {
   accounts: Map<string, Account | undefined>;
   keys: string[];
   burns: string[];
+  tokens: string[];
+  tokenBalances: Map<string, bigint | undefined>;
 }
 
 interface Link {
@@ -231,6 +237,9 @@ export class Reference {
   private readonly accounts = new Map<string, Account>();
   private readonly keys = new Map<string, Bytes>();
   private readonly burns = new Set<string>();
+  private readonly tokens = new Map<string, Token>();
+  private readonly tickers = new Map<string, string>();
+  private readonly tokenBalances = new Map<string, bigint>();
   private readonly chain: Link[] = [];
   // STATUS accounts: the reserve, every sender, receiver and miner on the present chain.
   private readonly counted = new Set<string>();
@@ -308,6 +317,12 @@ export class Reference {
       getAccount: (a) => this.accounts.get(toHex(a)),
       hasBurn: (b) => this.burns.has(toHex(b)),
       getPubKey: (a) => this.keys.get(toHex(a)),
+      getToken: (id) => this.tokens.get(toHex(id)),
+      getTokenByTicker: (ticker) => {
+        const id = this.tickers.get(Buffer.from(ticker).toString('utf8'));
+        return id ? this.tokens.get(id) : undefined;
+      },
+      getTokenBalance: (a, id) => this.tokenBalances.get(`${toHex(a)}:${toHex(id)}`) ?? 0n,
     };
   }
 
@@ -318,13 +333,13 @@ export class Reference {
     const out: PrepareEntry[] = [];
     for (const tx of block.txs) {
       let key: Bytes | null;
-      if (tx.type === 0 || tx.type === 1) key = tx.fromPubKey;
+      if (tx.type === 0 || tx.type === 1 || tx.type === 5 || tx.type === 6) key = tx.fromPubKey;
       else if (tx.type === 3 || tx.type === 4) key = tx.fromBackupPubKey;
       else {
         const h = toHex(tx.from);
         key = this.keys.get(h) ?? added.get(h) ?? null;
       }
-      if (tx.type === 0) {
+      if (storesEverydayKey(tx) && 'fromPubKey' in tx) {
         const h = toHex(txSender(tx));
         if (!this.keys.has(h) && !added.has(h)) added.set(h, tx.fromPubKey);
       }
@@ -554,8 +569,8 @@ export class Reference {
       const tx = block.txs[i];
       const fee = isRelease(tx) ? 0n : tx.fee;
       const from = txSender(tx);
-      bal.set(toHex(from), get(from) - tx.amount - fee);
-      const to = get(tx.to) + tx.amount;
+      bal.set(toHex(from), get(from) - lmeowDebit(tx));
+      const to = get(tx.to) + lmeowCredit(tx);
       bal.set(toHex(tx.to), to);
       fees += fee;
       if (to > U64_MAX) over = true;
@@ -576,7 +591,7 @@ export class Reference {
   }
 
   private commit(block: Block, delta: StateDelta): Answer {
-    const undo: Undo = { accounts: new Map(), keys: [], burns: [] };
+    const undo: Undo = { accounts: new Map(), keys: [], burns: [], tokens: [], tokenBalances: new Map() };
     for (const [k, v] of delta.accounts) {
       if (!undo.accounts.has(k)) undo.accounts.set(k, this.accounts.get(k));
       this.accounts.set(k, v);
@@ -590,6 +605,16 @@ export class Reference {
       if (this.burns.has(b)) throw new Error('the node used a burn twice');
       this.burns.add(b);
       undo.burns.push(b);
+    }
+    for (const [k, token] of delta.tokens) {
+      this.tokens.set(k, token);
+      this.tickers.set(Buffer.from(token.ticker).toString('utf8'), k);
+      undo.tokens.push(k);
+    }
+    for (const [k, balance] of delta.tokenBalances) {
+      if (!undo.tokenBalances.has(k)) undo.tokenBalances.set(k, this.tokenBalances.get(k));
+      if (balance === 0n) this.tokenBalances.delete(k);
+      else this.tokenBalances.set(k, balance);
     }
     const parent = this.chain[this.chain.length - 1];
     const d = blockDigest(
@@ -626,6 +651,15 @@ export class Reference {
     }
     for (const k of u.keys) this.keys.delete(k);
     for (const b of u.burns) this.burns.delete(b);
+    for (const k of u.tokens) {
+      const token = this.tokens.get(k);
+      if (token) this.tickers.delete(Buffer.from(token.ticker).toString('utf8'));
+      this.tokens.delete(k);
+    }
+    for (const [k, v] of u.tokenBalances) {
+      if (v === undefined) this.tokenBalances.delete(k);
+      else this.tokenBalances.set(k, v);
+    }
     const tip = this.chain[this.chain.length - 1];
     return answer(STATUS.OK, new Writer().bytes(tip.id).bytes(tip.d).u64(tip.header.height).finish());
   }

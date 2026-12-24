@@ -105,6 +105,7 @@ stratum+tcp://pool.lmeow.org:9340
 ## Guides
 
 - [How LMEOW works](docs/HOW_IT_WORKS.md). The rules in plain words, with the exact numbers.
+- [Token launches, first draft](docs/TOKENS.md). Native tokens on this branch, with LMEOW as gas.
 - [Run a node](docs/RUN_A_NODE.md). Start one, open it to the network, read the chain from your own programs.
 - [Mine LMEOW](docs/MINING.md). Use the public pool, or run your own pool.
 - [The wallet](docs/WALLET.md). Make one, keep it safe, build the Windows app yourself.

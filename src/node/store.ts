@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:net';
 import type { Server } from 'node:net';
 import { join, resolve } from 'node:path';
-import type { Account, Bytes } from '../core/index.ts';
+import type { Account, Bytes, Token } from '../core/index.ts';
 
 export const STATUS_VALID = 0;
 export const STATUS_INVALID = 1;
@@ -26,6 +26,8 @@ export interface UndoRecord {
   // written before the key registry existed, which means none.
   keys?: string[];
   released: string;
+  tokens?: string[];
+  tokenBalances?: { key: string; balance: string | null }[];
 }
 
 const SCHEMA = `
@@ -47,6 +49,12 @@ CREATE INDEX IF NOT EXISTS history_height ON history(height);
 CREATE TABLE IF NOT EXISTS checkpoints (height INTEGER PRIMARY KEY, raw BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS certs (serial INTEGER PRIMARY KEY, raw BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS tokens (
+  id BLOB PRIMARY KEY, issuer BLOB NOT NULL, ticker TEXT NOT NULL UNIQUE,
+  name BLOB NOT NULL, decimals INTEGER NOT NULL, supply TEXT NOT NULL, created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS token_balances (
+  addr BLOB NOT NULL, token BLOB NOT NULL, balance TEXT NOT NULL, PRIMARY KEY (addr, token));
+CREATE INDEX IF NOT EXISTS token_balances_token ON token_balances(token);
 `;
 
 // sha256 of the stored header bytes, then the proof bytes (see the auxsum column).
@@ -375,6 +383,15 @@ export class Store {
       getMeta: p('SELECT v FROM meta WHERE k = ?'),
       putMeta: p('INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)'),
       delMeta: p('DELETE FROM meta WHERE k = ?'),
+      getToken: p('SELECT id, issuer, ticker, name, decimals, supply, created FROM tokens WHERE id = ?'),
+      getTokenByTicker: p('SELECT id, issuer, ticker, name, decimals, supply, created FROM tokens WHERE ticker = ?'),
+      putToken: p('INSERT INTO tokens (id, issuer, ticker, name, decimals, supply, created) VALUES (?, ?, ?, ?, ?, ?, ?)'),
+      delToken: p('DELETE FROM tokens WHERE id = ?'),
+      listTokens: p('SELECT id, issuer, ticker, name, decimals, supply, created FROM tokens ORDER BY created, ticker LIMIT ?'),
+      getTokenBalance: p('SELECT balance FROM token_balances WHERE addr = ? AND token = ?'),
+      putTokenBalance: p('INSERT OR REPLACE INTO token_balances (addr, token, balance) VALUES (?, ?, ?)'),
+      delTokenBalance: p('DELETE FROM token_balances WHERE addr = ? AND token = ?'),
+      listTokenBalances: p('SELECT token, balance FROM token_balances WHERE addr = ?'),
     };
   }
 
@@ -565,6 +582,42 @@ export class Store {
     }));
   }
 
+  getToken(id: Bytes): Token | undefined {
+    const r = this.s.getToken.get(id);
+    return r ? tokenFromRow(r) : undefined;
+  }
+
+  getTokenByTicker(ticker: string): Token | undefined {
+    const r = this.s.getTokenByTicker.get(ticker);
+    return r ? tokenFromRow(r) : undefined;
+  }
+
+  putToken(token: Token): void {
+    this.s.putToken.run(token.id, token.issuer, tickerText(token.ticker), token.name, token.decimals, token.supply.toString(), token.createdHeight);
+  }
+
+  delToken(id: Bytes): void {
+    this.s.delToken.run(id);
+  }
+
+  listTokens(limit: number): Token[] {
+    return this.s.listTokens.all(limit).map(tokenFromRow);
+  }
+
+  getTokenBalance(addr: Bytes, tokenId: Bytes): bigint {
+    const r = this.s.getTokenBalance.get(addr, tokenId);
+    return r ? BigInt(r.balance as string) : 0n;
+  }
+
+  putTokenBalance(addr: Bytes, tokenId: Bytes, balance: bigint): void {
+    if (balance === 0n) this.s.delTokenBalance.run(addr, tokenId);
+    else this.s.putTokenBalance.run(addr, tokenId, balance.toString());
+  }
+
+  listTokenBalances(addr: Bytes): { tokenId: Bytes; balance: bigint }[] {
+    return this.s.listTokenBalances.all(addr).map((r) => ({ tokenId: r.token as Bytes, balance: BigInt(r.balance as string) }));
+  }
+
   allCheckpoints(): Bytes[] {
     return this.s.allCheckpoints.all().map((r) => r.raw as Bytes);
   }
@@ -608,4 +661,25 @@ export class Store {
   delMeta(k: string): void {
     this.s.delMeta.run(k);
   }
+}
+
+function tickerText(ticker: Bytes): string {
+  return Buffer.from(ticker).toString('utf8');
+}
+
+function tokenBytes(value: unknown): Bytes {
+  if (value instanceof Uint8Array) return value;
+  return new Uint8Array(Buffer.from(String(value), 'utf8'));
+}
+
+function tokenFromRow(r: Record<string, unknown>): Token {
+  return {
+    id: r.id as Bytes,
+    issuer: r.issuer as Bytes,
+    ticker: tokenBytes(r.ticker),
+    name: tokenBytes(r.name),
+    decimals: Number(r.decimals),
+    supply: BigInt(r.supply as string),
+    createdHeight: Number(r.created),
+  };
 }

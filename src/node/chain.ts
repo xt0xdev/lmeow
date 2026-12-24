@@ -15,6 +15,8 @@ import {
   requiredDifficulty,
   soloVersion,
   txSender,
+  isTokenCreate,
+  storesEverydayKey,
   applyBlock,
   blockId,
   blockSubsidy,
@@ -59,6 +61,7 @@ import type {
   Params,
   StateDelta,
   StateReader,
+  Token,
   Tx,
 } from '../core/index.ts';
 import { STATUS_INVALID, STATUS_VALID, Store, auxSum } from './store.ts';
@@ -299,6 +302,8 @@ interface Held {
   burns: string[];
   // Address to the place in the block of the type 0 that stored its key.
   keys: Map<string, number>;
+  tokens: Map<string, Token>;
+  tokenBalances: Map<string, bigint>;
   bytes: number;
   // The value of heldClock when a branch through this block was last looked at.
   used: number;
@@ -461,6 +466,9 @@ export class ChainState extends EventEmitter {
       getAccount: (a) => this.store.getAccount(a),
       hasBurn: (b) => this.store.hasBurn(b),
       getPubKey: (a) => this.store.getPubKey(a),
+      getToken: (id) => this.store.getToken(id),
+      getTokenByTicker: (ticker) => this.store.getTokenByTicker(Buffer.from(ticker).toString('utf8')),
+      getTokenBalance: (a, id) => this.store.getTokenBalance(a, id),
     };
     try {
       this.initGenesis();
@@ -1842,6 +1850,8 @@ export class ChainState extends EventEmitter {
     const burns = new Map<string, boolean>();
     // A key itself, the held block that stored it, or undefined for no key.
     const keys = new Map<string, Bytes | Entry | undefined>();
+    const tokens = new Map<string, Token | undefined>();
+    const tokenBalances = new Map<string, bigint>();
     for (let h = oldTip.header.height; h > fork.header.height; h--) {
       const undo = this.store.getUndo(this.store.bestId(h)!);
       // The transaction meets the same gap and stops with the message for it.
@@ -1849,12 +1859,16 @@ export class ChainState extends EventEmitter {
       for (const a of undo.accounts) accounts.set(a.addr, a.balance === null ? undefined : { balance: BigInt(a.balance), nonce: a.nonce });
       for (const b of undo.burns) burns.set(b, false);
       for (const k of undo.keys ?? []) keys.set(k, undefined);
+      for (const id of undo.tokens ?? []) tokens.set(id, undefined);
+      for (const row of undo.tokenBalances ?? []) tokenBalances.set(row.key, row.balance === null ? 0n : BigInt(row.balance));
     }
     for (const e of branch.slice(0, known)) {
       const held = this.held.get(toHex(e.id))!;
       for (const [hex, acct] of held.accounts) accounts.set(hex, acct);
       for (const b of held.burns) burns.set(b, true);
       for (const hex of held.keys.keys()) keys.set(hex, e);
+      for (const [hex, token] of held.tokens) tokens.set(hex, token);
+      for (const [key, bal] of held.tokenBalances) tokenBalances.set(key, bal);
     }
     // The key places of the held blocks. A block that finds no room below cannot take them away.
     const places = new Map(branch.slice(0, known).map((e) => [e, this.held.get(toHex(e.id))!.keys]));
@@ -1873,9 +1887,25 @@ export class ChainState extends EventEmitter {
         const txs = this.loadBlock(k.id, false)!.txs;
         for (const [other, at] of places.get(k)!) {
           const tx = txs[at];
-          if (tx.type === 0) keys.set(other, tx.fromPubKey);
+          if (storesEverydayKey(tx) && 'fromPubKey' in tx) keys.set(other, tx.fromPubKey);
         }
         return keys.get(hex) as Bytes;
+      },
+      getToken: (id) => {
+        const hex = toHex(id);
+        return tokens.has(hex) ? tokens.get(hex) : this.store.getToken(id);
+      },
+      getTokenByTicker: (ticker) => {
+        for (const token of tokens.values()) {
+          if (token && Buffer.from(token.ticker).toString('utf8') === Buffer.from(ticker).toString('utf8')) return token;
+        }
+        const stored = this.store.getTokenByTicker(Buffer.from(ticker).toString('utf8'));
+        if (stored && tokens.get(toHex(stored.id)) === undefined && tokens.has(toHex(stored.id))) return undefined;
+        return stored;
+      },
+      getTokenBalance: (a, id) => {
+        const key = `${toHex(a)}:${toHex(id)}`;
+        return tokenBalances.has(key) ? tokenBalances.get(key)! : this.store.getTokenBalance(a, id);
       },
     };
 
@@ -1892,6 +1922,8 @@ export class ChainState extends EventEmitter {
       for (const [hex, acct] of delta.accounts) accounts.set(hex, acct);
       for (const b of delta.burns) burns.set(b, true);
       for (const [hex, key] of delta.keys) keys.set(hex, key);
+      for (const [hex, token] of delta.tokens) tokens.set(hex, token);
+      for (const [key, bal] of delta.tokenBalances) tokenBalances.set(key, bal);
       if (holding) holding = this.hold(this.heldOf(e, block, delta));
     }
     return null;
@@ -1931,13 +1963,23 @@ export class ChainState extends EventEmitter {
     const keys = new Map<string, number>();
     if (delta.keys.size > 0) {
       for (const [at, tx] of block.txs.entries()) {
-        if (tx.type !== 0) continue;
+        if (!storesEverydayKey(tx)) continue;
         const from = toHex(txSender(tx));
         if (delta.keys.has(from) && !keys.has(from)) keys.set(from, at);
       }
     }
-    const bytes = HELD_BLOCK_BYTES + (delta.accounts.size + delta.burns.length + keys.size) * HELD_ENTRY_BYTES;
-    return { id: toHex(e.id), height: e.header.height, accounts: delta.accounts, burns: delta.burns, keys, bytes, used: 0 };
+    const bytes = HELD_BLOCK_BYTES + (delta.accounts.size + delta.burns.length + keys.size + delta.tokens.size + delta.tokenBalances.size) * HELD_ENTRY_BYTES;
+    return {
+      id: toHex(e.id),
+      height: e.header.height,
+      accounts: delta.accounts,
+      burns: delta.burns,
+      keys,
+      tokens: delta.tokens,
+      tokenBalances: delta.tokenBalances,
+      bytes,
+      used: 0,
+    };
   }
 
   private refuse(depth: number, reason: string, forkTip: { height: number; id: Bytes }, reportHeight: number, settledDepth?: number): AcceptResult {
@@ -1997,7 +2039,14 @@ export class ChainState extends EventEmitter {
 
   private applyBest(block: Block, e: Entry): StateDelta {
     const delta = applyBlock(this.params, block, this.reader);
-    const undo: UndoRecord = { accounts: [], burns: delta.burns, keys: [...delta.keys.keys()], released: delta.released.toString() };
+    const undo: UndoRecord = {
+      accounts: [],
+      burns: delta.burns,
+      keys: [...delta.keys.keys()],
+      released: delta.released.toString(),
+      tokens: [...delta.tokens.keys()],
+      tokenBalances: [],
+    };
     for (const [hex, acct] of delta.accounts) {
       const addr = fromHex(hex);
       const before = this.store.getAccount(addr);
@@ -2006,6 +2055,15 @@ export class ChainState extends EventEmitter {
     }
     for (const b of delta.burns) this.store.addBurn(fromHex(b));
     for (const [hex, key] of delta.keys) this.store.putPubKey(fromHex(hex), key);
+    for (const token of delta.tokens.values()) this.store.putToken(token);
+    for (const [key, balance] of delta.tokenBalances) {
+      const [addrHex, tokenHex] = key.split(':');
+      const addr = fromHex(addrHex);
+      const tokenId = fromHex(tokenHex);
+      const before = this.store.getTokenBalance(addr, tokenId);
+      undo.tokenBalances!.push({ key, balance: before === 0n ? null : before.toString() });
+      this.store.putTokenBalance(addr, tokenId, balance);
+    }
     this.store.putMeta('released', (this.released() + delta.released).toString());
     this.store.putUndo(e.id, undo);
 
@@ -2089,6 +2147,11 @@ export class ChainState extends EventEmitter {
     }
     for (const b of undo.burns) this.store.delBurn(fromHex(b));
     for (const hex of undo.keys ?? []) this.store.delPubKey(fromHex(hex));
+    for (const hex of undo.tokens ?? []) this.store.delToken(fromHex(hex));
+    for (const row of undo.tokenBalances ?? []) {
+      const [addrHex, tokenHex] = row.key.split(':');
+      this.store.putTokenBalance(fromHex(addrHex), fromHex(tokenHex), row.balance === null ? 0n : BigInt(row.balance));
+    }
     this.store.putMeta('released', (this.released() - BigInt(undo.released)).toString());
     this.store.dropIndexAt(height);
     this.store.delBest(height);
@@ -2117,6 +2180,31 @@ export class ChainState extends EventEmitter {
 
   account(address: Bytes): Account {
     return this.store.getAccount(address) ?? { balance: 0n, nonce: 0 };
+  }
+
+  token(id: Bytes): Token | undefined {
+    return this.store.getToken(id);
+  }
+
+  tokenByTicker(ticker: string): Token | undefined {
+    return this.store.getTokenByTicker(ticker);
+  }
+
+  tokens(limit = 100): Token[] {
+    return this.store.listTokens(limit);
+  }
+
+  tokenBalance(address: Bytes, tokenId: Bytes): bigint {
+    return this.store.getTokenBalance(address, tokenId);
+  }
+
+  tokenBalances(address: Bytes): { token: Token; balance: bigint }[] {
+    const out: { token: Token; balance: bigint }[] = [];
+    for (const row of this.store.listTokenBalances(address)) {
+      const token = this.store.getToken(row.tokenId);
+      if (token) out.push({ token, balance: row.balance });
+    }
+    return out;
   }
 
   // True once the chain holds this address's public key, so it can send type 2.
@@ -2211,7 +2299,7 @@ export class ChainState extends EventEmitter {
     const full = this.templates.size >= this.storeLists || this.templateBytesHeld >= this.storeBytes;
     const due = now - this.lastPick >= (half ? TEMPLATE_SLOW_S : 1);
     if (!list || (this.poolRevision !== this.lastPickRevision && due && !full)) {
-      const picked = this.pool.select(this.templateBytes, this.params.maxReleasesPerBlock, height);
+      const picked = this.pool.select(this.templateBytes, this.params.maxReleasesPerBlock, height, this.params.maxTokenCreatesPerBlock);
       const txRoot = merkleRoot(picked.map((tx) => txId(tx)));
       this.lastPick = now;
       this.lastPickRevision = this.poolRevision;

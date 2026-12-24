@@ -1,8 +1,23 @@
-import type { Account, Block, Bytes, StateDelta, StateReader, Tx } from './types.ts';
+import type { Account, Block, Bytes, StateDelta, StateReader, Token, Tx } from './types.ts';
 import type { Params } from './params.ts';
-import { BACKUP_PUBKEY_BYTES, BURN_ID_BYTES, HASH_BYTES, PUBKEY_BYTES, backupEraAt } from './params.ts';
+import { BACKUP_PUBKEY_BYTES, BURN_ID_BYTES, HASH_BYTES, PUBKEY_BYTES, backupEraAt, tokenEraAt } from './params.ts';
 import { equal, toHex } from './bytes.ts';
-import { isBackupTx, isRelease, txSender, txSignatureBytes, verifyTxSignature } from './tx.ts';
+import {
+  isBackupTx,
+  isRelease,
+  isTokenCreate,
+  isTokenTransfer,
+  isTokenTx,
+  lmeowCredit,
+  lmeowDebit,
+  minFeeForTx,
+  needsStoredKey,
+  storesEverydayKey,
+  txSender,
+  txSignatureBytes,
+  verifyTxSignature,
+} from './tx.ts';
+import { checkDecimals, checkTicker, checkTokenName, tokenBalanceKey, tokenFromCreate, tokenIdOf } from './tokens.ts';
 import { ConsensusError } from './errors.ts';
 import { founderKeys } from './genesis.ts';
 import { blockSubsidy } from './reward.ts';
@@ -15,13 +30,25 @@ function fail(code: string, message: string): never {
 
 type SigCheck = (params: Params, tx: Tx, storedPubKey?: Bytes) => boolean;
 
+function readToken(state: StateReader, id: Bytes): Token | undefined {
+  return state.getToken?.(id);
+}
+
+function readTokenByTicker(state: StateReader, ticker: Bytes): Token | undefined {
+  return state.getTokenByTicker?.(ticker);
+}
+
+function readTokenBalance(state: StateReader, address: Bytes, tokenId: Bytes): bigint {
+  return state.getTokenBalance?.(address, tokenId) ?? 0n;
+}
+
 // Every rule that reads only the transaction's own bytes, except the signature.
 // It does not depend on the height.
 function checkTxShape(params: Params, tx: Tx): void {
   if (tx.version !== 1) fail('bad-tx-version', `transaction version must be 1, got ${tx.version}`);
-  if (tx.type === 2) {
+  if (tx.type === 2 || tx.type === 7) {
     if (tx.from.length !== HASH_BYTES) fail('bad-tx-size', `from must be ${HASH_BYTES} bytes`);
-  } else if (tx.type === 0 || tx.type === 1) {
+  } else if (tx.type === 0 || tx.type === 1 || tx.type === 5 || tx.type === 6) {
     if (tx.fromPubKey.length !== PUBKEY_BYTES) fail('bad-tx-size', `fromPubKey must be ${PUBKEY_BYTES} bytes`);
     if (tx.fromBackupHash.length !== HASH_BYTES) fail('bad-tx-size', `fromBackupHash must be ${HASH_BYTES} bytes`);
   } else if (tx.type === 3 || tx.type === 4) {
@@ -47,11 +74,27 @@ function checkTxShape(params: Params, tx: Tx): void {
     if (tx.amount !== tx.burnTickets * params.pawsPerTicketUnit) {
       fail('bad-release-amount', `amount ${tx.amount} must equal burnTickets ${tx.burnTickets} times ${params.pawsPerTicketUnit}`);
     }
-  } else {
-    if (tx.fee < 0n || tx.fee > MAX_U64) fail('bad-fee', 'fee must be a u64');
-    if (tx.memo.length > params.maxMemoBytes) fail('memo-too-long', `memo is ${tx.memo.length} bytes, limit ${params.maxMemoBytes}`);
-    if (equal(txSender(tx), reserveAddress)) fail('reserve-transfer', 'the reserve can only send reserve releases');
+    return;
   }
+
+  if (tx.fee < 0n || tx.fee > MAX_U64) fail('bad-fee', 'fee must be a u64');
+  if (equal(txSender(tx), reserveAddress)) fail('reserve-transfer', 'the reserve can only send reserve releases');
+
+  if (isTokenCreate(tx)) {
+    if (!equal(tx.to, txSender(tx))) fail('bad-token-create', 'a token launch mints to the issuer');
+    checkTicker(params, tx.ticker);
+    checkTokenName(params, tx.name);
+    checkDecimals(params, tx.decimals);
+    return;
+  }
+
+  if (isTokenTransfer(tx)) {
+    if (tx.tokenId.length !== HASH_BYTES) fail('bad-tx-size', `tokenId must be ${HASH_BYTES} bytes`);
+    if (tx.memo.length > params.maxMemoBytes) fail('memo-too-long', `memo is ${tx.memo.length} bytes, limit ${params.maxMemoBytes}`);
+    return;
+  }
+
+  if (tx.memo.length > params.maxMemoBytes) fail('memo-too-long', `memo is ${tx.memo.length} bytes, limit ${params.maxMemoBytes}`);
 }
 
 // Which key may sign depends on the height of the block. Before the switch
@@ -63,13 +106,16 @@ export function checkTxEra(params: Params, tx: Tx, height: number): void {
   if (isBackupTx(tx) !== backupEra) {
     fail('wrong-era', `a type ${tx.type} transaction is not allowed at height ${height}, which is in the ${backupEra ? 'backup' : 'everyday'} era`);
   }
+  if (isTokenTx(tx) && !tokenEraAt(params, height)) {
+    fail('tokens-closed', `token transactions are not allowed at height ${height}`);
+  }
 }
 
 // The shape rules and, for every type that carries its own key, the signature.
 // Type 2 carries no key, so its signature is checked against the stored key when it is applied.
 export function checkTxStateless(params: Params, tx: Tx): void {
   checkTxShape(params, tx);
-  if (tx.type !== 2 && !verifyTxSignature(params, tx)) fail('bad-signature', 'signature does not verify');
+  if (!needsStoredKey(tx) && !verifyTxSignature(params, tx)) fail('bad-signature', 'signature does not verify');
 }
 
 // Copy-on-write view over a StateReader. Only touched accounts are stored.
@@ -78,6 +124,9 @@ class Overlay {
   readonly accounts = new Map<string, Account>();
   readonly burns = new Set<string>();
   readonly keys = new Map<string, Bytes>();
+  readonly tokens = new Map<string, Token>();
+  readonly tokenBalances = new Map<string, bigint>();
+  readonly tickers = new Map<string, string>();
 
   constructor(base: StateReader) {
     this.base = base;
@@ -102,16 +151,35 @@ class Overlay {
   pubKey(address: Bytes): Bytes | undefined {
     return this.keys.get(toHex(address)) ?? this.base.getPubKey(address);
   }
+
+  token(id: Bytes): Token | undefined {
+    return this.tokens.get(toHex(id)) ?? readToken(this.base, id);
+  }
+
+  tokenByTicker(ticker: Bytes): Token | undefined {
+    const hex = this.tickers.get(toHex(ticker));
+    if (hex) return this.tokens.get(hex);
+    return readTokenByTicker(this.base, ticker);
+  }
+
+  tokenBalance(address: Bytes, tokenId: Bytes): bigint {
+    const key = tokenBalanceKey(toHex(address), toHex(tokenId));
+    return this.tokenBalances.get(key) ?? readTokenBalance(this.base, address, tokenId);
+  }
+
+  setTokenBalance(address: Bytes, tokenId: Bytes, balance: bigint): void {
+    this.tokenBalances.set(tokenBalanceKey(toHex(address), toHex(tokenId)), balance);
+  }
 }
 
 // With sigLast unset this checks a type 2 signature where block validation
 // always has, and the caller has already checked every other type. With sigLast
 // set the signature of every type is checked here, after all cheaper checks.
 // The caller has already checked the shape and the era.
-function applyTx(params: Params, tx: Tx, view: Overlay, sigLast?: SigCheck): bigint {
+function applyTx(params: Params, tx: Tx, view: Overlay, height: number, sigLast?: SigCheck): bigint {
   const from = txSender(tx);
-  const key = tx.type === 2 ? view.pubKey(from) : undefined;
-  if (tx.type === 2) {
+  const key = needsStoredKey(tx) ? view.pubKey(from) : undefined;
+  if (needsStoredKey(tx)) {
     if (!key) fail('unknown-key', `no public key is stored for ${toHex(from)}, send a type 0 transfer first`);
     if (!sigLast && !verifyTxSignature(params, tx, key)) fail('bad-signature', 'signature does not verify against the stored key');
   }
@@ -119,18 +187,44 @@ function applyTx(params: Params, tx: Tx, view: Overlay, sigLast?: SigCheck): big
   if (tx.nonce !== sender.nonce) fail('bad-nonce', `nonce ${tx.nonce} does not match account nonce ${sender.nonce}`);
 
   const fee = isRelease(tx) ? 0n : tx.fee;
+  // Byte fees stay a mempool policy for LMEOW transfers, as on launch day.
+  // A token launch must also pay the launch fee, which is a consensus rule.
+  if (isTokenCreate(tx) && fee < minFeeForTx(params, tx)) {
+    fail('low-fee', `fee ${fee} is below the minimum ${minFeeForTx(params, tx)} for this token launch`);
+  }
   if (isRelease(tx) && view.burnUsed(tx.burnId)) fail('burn-reused', `burn id ${toHex(tx.burnId)} was already redeemed`);
-  if (sender.balance < tx.amount + fee) {
-    fail('insufficient-balance', `balance ${sender.balance} does not cover amount ${tx.amount} plus fee ${fee}`);
+
+  const debit = lmeowDebit(tx);
+  if (sender.balance < debit) {
+    fail('insufficient-balance', `balance ${sender.balance} does not cover ${debit}`);
   }
   if (sigLast && !sigLast(params, tx, key)) fail('bad-signature', 'signature does not verify');
 
-  view.set(from, { balance: sender.balance - tx.amount - fee, nonce: sender.nonce + 1 });
-  const recipient = view.get(tx.to);
-  view.set(tx.to, { balance: recipient.balance + tx.amount, nonce: recipient.nonce });
+  view.set(from, { balance: sender.balance - debit, nonce: sender.nonce + 1 });
+
+  if (isTokenCreate(tx)) {
+    if (view.tokenByTicker(tx.ticker)) fail('ticker-taken', 'that ticker is already launched');
+    const id = tokenIdOf(from, tx.nonce, tx.ticker);
+    if (view.token(id)) fail('token-exists', 'that token id already exists');
+    const token = tokenFromCreate(from, tx.nonce, tx.ticker, tx.name, tx.decimals, tx.amount, height);
+    view.tokens.set(toHex(id), token);
+    view.tickers.set(toHex(tx.ticker), toHex(id));
+    view.setTokenBalance(from, id, tx.amount);
+  } else if (isTokenTransfer(tx)) {
+    if (!view.token(tx.tokenId)) fail('unknown-token', `no token ${toHex(tx.tokenId)}`);
+    const have = view.tokenBalance(from, tx.tokenId);
+    if (have < tx.amount) fail('insufficient-token', `token balance ${have} does not cover ${tx.amount}`);
+    view.setTokenBalance(from, tx.tokenId, have - tx.amount);
+    view.setTokenBalance(tx.to, tx.tokenId, view.tokenBalance(tx.to, tx.tokenId) + tx.amount);
+  } else {
+    const credit = lmeowCredit(tx);
+    const recipient = view.get(tx.to);
+    view.set(tx.to, { balance: recipient.balance + credit, nonce: recipient.nonce });
+  }
+
   if (isRelease(tx)) view.burns.add(toHex(tx.burnId));
-  // The first applied type 0 of an address stores its everyday key. From then on the address can send type 2.
-  if (tx.type === 0 && !view.pubKey(from)) view.keys.set(toHex(from), tx.fromPubKey);
+  // The first applied type 0, 5 or 6 of an address stores its everyday key. From then on the address can send type 2 or 7.
+  if (storesEverydayKey(tx) && tx.type !== 7 && 'fromPubKey' in tx && !view.pubKey(from)) view.keys.set(toHex(from), tx.fromPubKey);
   return fee;
 }
 
@@ -141,6 +235,10 @@ export function applyBlock(params: Params, block: Block, state: StateReader): St
   if (releases > params.maxReleasesPerBlock) {
     fail('too-many-releases', `${releases} reserve releases in one block, limit ${params.maxReleasesPerBlock}`);
   }
+  const creates = block.txs.filter(isTokenCreate).length;
+  if (creates > params.maxTokenCreatesPerBlock) {
+    fail('too-many-token-creates', `${creates} token launches in one block, limit ${params.maxTokenCreatesPerBlock}`);
+  }
 
   const view = new Overlay(state);
   const height = block.header.height;
@@ -149,8 +247,8 @@ export function applyBlock(params: Params, block: Block, state: StateReader): St
   for (const tx of block.txs) {
     checkTxShape(params, tx);
     checkTxEra(params, tx, height);
-    if (tx.type !== 2 && !verifyTxSignature(params, tx)) fail('bad-signature', 'signature does not verify');
-    fees += applyTx(params, tx, view);
+    if (!needsStoredKey(tx) && !verifyTxSignature(params, tx)) fail('bad-signature', 'signature does not verify');
+    fees += applyTx(params, tx, view, height);
     if (isRelease(tx)) released += tx.amount;
   }
 
@@ -159,7 +257,16 @@ export function applyBlock(params: Params, block: Block, state: StateReader): St
     const miner = view.get(block.header.miner);
     view.set(block.header.miner, { balance: miner.balance + subsidy + fees, nonce: miner.nonce });
   }
-  return { accounts: view.accounts, burns: [...view.burns], keys: view.keys, subsidy, fees, released };
+  return {
+    accounts: view.accounts,
+    burns: [...view.burns],
+    keys: view.keys,
+    tokens: view.tokens,
+    tokenBalances: view.tokenBalances,
+    subsidy,
+    fees,
+    released,
+  };
 }
 
 // The path a relayed transaction takes. `height` is the height of the block
@@ -176,5 +283,5 @@ export function checkTxAgainstState(
 ): void {
   checkTxShape(params, tx);
   checkTxEra(params, tx, height);
-  applyTx(params, tx, new Overlay(state), sigCheck);
+  applyTx(params, tx, new Overlay(state), height, sigCheck);
 }

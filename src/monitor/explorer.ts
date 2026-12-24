@@ -201,6 +201,15 @@ function isRelease(tx: Record<string, unknown>): boolean {
   return t === 1 || t === 4;
 }
 
+function isTokenTx(tx: Record<string, unknown>): boolean {
+  const t = Number(tx.type);
+  return t === 5 || t === 6 || t === 7;
+}
+
+function amountText(tx: Record<string, unknown>): string {
+  return isTokenTx(tx) ? `${esc(String(tx.amount ?? '0'))} token units` : coins(tx.amount);
+}
+
 // Byte size of a transaction from its JSON, by the layouts in rattle/RULES_FORMAT.md, F5.
 // Common part: version, type, nonce, to, amount.
 export function txBytes(tx: Record<string, unknown>): number | null {
@@ -219,6 +228,15 @@ export function txBytes(tx: Record<string, unknown>): number | null {
       return common + backup + 8 + 4 + memo + BACKUP_SIG_BYTES;
     case 4:
       return common + backup + BURN_ID_BYTES + 8 + BACKUP_SIG_BYTES;
+    case 5: {
+      const ticker = typeof tx.ticker === 'string' ? tx.ticker.length / 2 : 0;
+      const name = typeof tx.name === 'string' ? tx.name.length / 2 : 0;
+      return common + everyday + 8 + 4 + ticker + 4 + name + 1 + SIG_BYTES;
+    }
+    case 6:
+      return common + everyday + HASH_BYTES + 8 + 4 + memo + SIG_BYTES;
+    case 7:
+      return common + HASH_BYTES + HASH_BYTES + 8 + 4 + memo + SIG_BYTES;
     default:
       return null;
   }
@@ -230,6 +248,9 @@ function kindLabel(tx: Record<string, unknown>): string {
   if (t === 4) return 'Backup release';
   if (t === 2) return 'Repeat transfer';
   if (t === 3) return 'Backup transfer';
+  if (t === 5) return 'Token launch';
+  if (t === 6) return 'Token transfer';
+  if (t === 7) return 'Repeat token transfer';
   return 'First transfer';
 }
 
@@ -243,6 +264,12 @@ function kindNote(tx: Record<string, unknown>): string {
   }
   if (t === 3) {
     return 'A transfer of the backup era, signed with the backup key of the sending address. It carries that key and a larger signature.';
+  }
+  if (t === 5) {
+    return 'A token launch. The amount is the token supply, not LMEOW. The fee is paid in LMEOW.';
+  }
+  if (t === 6 || t === 7) {
+    return 'A token transfer. The amount is in that token, not LMEOW. The fee is paid in LMEOW.';
   }
   return '';
 }
@@ -424,7 +451,7 @@ function txTable(ctx: ExplorerContext, b: BlockInfo, paging: Paging, base: strin
     .map((tx) => {
       const id = String(tx.id ?? '');
       const release = isRelease(tx);
-      return `<tr${release ? ' class="release"' : ''}><td data-label="Kind">${kindLabel(tx)}</td><td data-label="Id" class="mono">${txLink(id)}</td><td data-label="From">${release ? `burn ${esc(shortId(String(tx.burnId ?? ''), 8))}` : addrLink(ctx, tx.from, true)}</td><td data-label="To">${addrLink(ctx, tx.to, true)}</td><td data-label="Amount" class="num">${coins(tx.amount)}</td><td data-label="Fee" class="num">${release ? 'none' : coins(tx.fee)}</td><td data-label="Size" class="num">${sizeText(tx)}</td></tr>`;
+      return `<tr${release ? ' class="release"' : ''}><td data-label="Kind">${kindLabel(tx)}</td><td data-label="Id" class="mono">${txLink(id)}</td><td data-label="From">${release ? `burn ${esc(shortId(String(tx.burnId ?? ''), 8))}` : addrLink(ctx, tx.from, true)}</td><td data-label="To">${addrLink(ctx, tx.to, true)}</td><td data-label="Amount" class="num">${amountText(tx)}</td><td data-label="Fee" class="num">${release ? 'none' : coins(tx.fee)}</td><td data-label="Size" class="num">${sizeText(tx)}</td></tr>`;
     })
     .join('');
   return `${head}<div class="scroll"><table class="list stack"><thead><tr><th scope="col">Kind</th><th scope="col">Id</th><th scope="col">From</th><th scope="col">To</th><th scope="col">Amount</th><th scope="col">Fee</th><th scope="col">Size</th></tr></thead><tbody>${rows}</tbody></table></div>${pages}`;
@@ -449,15 +476,15 @@ async function txPage(ctx: ExplorerContext, id: string): Promise<PageResult> {
     : `<div><dt>Fee</dt><dd>${coins(tx.fee)}${size !== null ? `, the policy minimum for this size is ${coins(minFee(ctx.params, size))}` : ''}</dd></div>`;
   return {
     status: 200,
-    title: release ? kindLabel(tx) : 'Transaction',
-    body: `<h1>${release ? kindLabel(tx) : 'Transfer'}</h1>
+    title: (release || isTokenTx(tx)) ? kindLabel(tx) : 'Transaction',
+    body: `<h1>${(release || isTokenTx(tx)) ? kindLabel(tx) : 'Transfer'}</h1>
 ${releaseNote}
 <dl class="kv">
 <div><dt>Transaction id</dt><dd class="mono">${esc(String(tx.id ?? hex))}</dd></div>
 <div><dt>Status</dt><dd>${where}</dd></div>
 <div><dt>${release ? 'From the reserve' : 'From'}</dt><dd>${addrLink(ctx, tx.from)}</dd></div>
 <div><dt>To</dt><dd>${addrLink(ctx, tx.to)}</dd></div>
-<div><dt>Amount</dt><dd>${coins(tx.amount)}</dd></div>
+<div><dt>Amount</dt><dd>${amountText(tx)}</dd></div>
 ${release ? `<div><dt>Solana burn id</dt><dd class="mono">${esc(String(tx.burnId ?? ''))}</dd></div><div><dt>Tickets burned</dt><dd>${esc(tickets(String(tx.burnTickets ?? '0')))}</dd></div>` : feeRow}
 ${size !== null ? `<div><dt>Size</dt><dd>${fmtInt(size)} bytes</dd></div>` : ''}
 <div><dt>Nonce</dt><dd>${esc(String(tx.nonce ?? ''))}</dd></div>
@@ -488,7 +515,7 @@ async function addressPage(ctx: ExplorerContext, text: string, paging: Paging): 
       const kind = release ? kindLabel(tx) : `${incoming ? 'Received' : 'Sent'}, ${kindLabel(tx).toLowerCase()}`;
       const other = release && incoming ? `burn ${esc(shortId(String(tx.burnId ?? ''), 8))}` : incoming ? addrLink(ctx, tx.from, true) : addrLink(ctx, tx.to, true);
       const height = h.height !== null && Number.isSafeInteger(h.height) && h.height >= 0 ? `<a href="/explorer/block/${h.height}">${fmtInt(h.height)}</a>` : 'mempool';
-      return `<tr${release ? ' class="release"' : ''}><td data-label="Kind">${kind}</td><td data-label="Block" class="num">${height}</td><td data-label="Id" class="mono">${txLink(h.txid)}</td><td data-label="Other side">${other}</td><td data-label="Amount" class="num">${coins(tx.amount)}</td><td data-label="Fee" class="num">${release ? 'none' : coins(tx.fee)}</td><td data-label="Size" class="num">${sizeText(tx)}</td></tr>`;
+      return `<tr${release ? ' class="release"' : ''}><td data-label="Kind">${kind}</td><td data-label="Block" class="num">${height}</td><td data-label="Id" class="mono">${txLink(h.txid)}</td><td data-label="Other side">${other}</td><td data-label="Amount" class="num">${amountText(tx)}</td><td data-label="Fee" class="num">${release ? 'none' : coins(tx.fee)}</td><td data-label="Size" class="num">${sizeText(tx)}</td></tr>`;
     })
     .join('');
   const keyRow =

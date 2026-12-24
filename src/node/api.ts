@@ -35,6 +35,7 @@ import type {
   Checkpoint,
   CheckpointKeyCert,
   Params,
+  Token,
   Tx,
 } from '../core/index.ts';
 
@@ -93,6 +94,11 @@ export interface NodeChain {
   account(addressHash: Bytes): Account;
   pendingNonce(addressHash: Bytes): number;
   keyKnown(addressHash: Bytes): boolean;
+  token?(id: Bytes): Token | undefined;
+  tokenByTicker?(ticker: string): Token | undefined;
+  tokens?(limit?: number): Token[];
+  tokenBalance?(addressHash: Bytes, tokenId: Bytes): bigint;
+  tokenBalances?(addressHash: Bytes): { token: Token; balance: bigint }[];
   addTx(tx: Tx): TxResult;
   tx(id: Bytes): { tx: Tx; height: number | null; confirmations: number } | undefined;
   // True for a waiting or stored transfer. Reads no row, so a damaged one answers true as well.
@@ -426,6 +432,25 @@ function hexId(text: string, what: string): Bytes {
   return fromHex(text);
 }
 
+function tokenJson(params: Params, token: Token) {
+  return {
+    id: toHex(token.id),
+    issuer: encodeAddress(params, token.issuer),
+    ticker: Buffer.from(token.ticker).toString('utf8'),
+    tickerHex: toHex(token.ticker),
+    name: Buffer.from(token.name).toString('utf8'),
+    nameHex: toHex(token.name),
+    decimals: token.decimals,
+    supply: token.supply.toString(),
+    createdHeight: token.createdHeight,
+  };
+}
+
+function findToken(chain: NodeChain, key: string): Token | undefined {
+  if (/^[0-9a-fA-F]{64}$/.test(key)) return chain.token?.(fromHex(key));
+  return chain.tokenByTicker?.(key.toUpperCase());
+}
+
 function intParam(text: string | null, name: string, min: number, max: number): number | undefined {
   if (text === null) return undefined;
   if (!/^\d+$/.test(text)) throw new HttpError(400, 'bad-request', `${name} must be a whole number`);
@@ -599,6 +624,7 @@ export function startApi(opts: ApiOptions): Promise<ApiServer> {
       backupSwitchHeight: params.backupSwitchHeight,
       // The height from which merged mining and the difficulty guard apply, or null when it is not set.
       auxSwitchHeight: params.auxSwitchHeight,
+      tokenSwitchHeight: params.tokenSwitchHeight,
       // The id of this chain's first block. Every signed transaction names it.
       genesisId: toHex(genesisId(params)),
       tipId: toHex(t.id),
@@ -744,6 +770,28 @@ export function startApi(opts: ApiOptions): Promise<ApiServer> {
           settled: found.height !== null && found.confirmations > 0 && settled(chain, found.height),
           settledBy: found.height !== null && found.confirmations > 0 ? settledBy(chain, found.height, true) : null,
           mempool: found.height === null,
+        });
+      }
+
+      if (path === '/tokens') {
+        const limit = intParam(query.get('limit'), 'limit', 1, 500) ?? 100;
+        const rows = chain.tokens?.(limit) ?? [];
+        return send(res, 200, { tokens: rows.map((t) => tokenJson(params, t)) });
+      }
+
+      if (parts[0] === 'token' && parts.length === 2) {
+        const token = findToken(chain, parts[1]);
+        if (!token) throw new HttpError(404, 'not-found', `no token ${parts[1]}`);
+        return send(res, 200, tokenJson(params, token));
+      }
+
+      if (parts[0] === 'account' && parts[2] === 'tokens' && parts.length === 3) {
+        const hash = addressParam(params, parts[1]);
+        const limit = intParam(query.get('limit'), 'limit', 1, 500) ?? 100;
+        const rows = (chain.tokenBalances?.(hash) ?? []).slice(0, limit);
+        return send(res, 200, {
+          address: encodeAddress(params, hash),
+          tokens: rows.map((r) => ({ ...tokenJson(params, r.token), balance: r.balance.toString() })),
         });
       }
 
@@ -930,7 +978,7 @@ export function startApi(opts: ApiOptions): Promise<ApiServer> {
     }
 
     const known = [
-      '/status', '/tx', '/mining/template', '/mining/submit', '/checkpoints/latest',
+      '/status', '/tx', '/tokens', '/mining/template', '/mining/submit', '/checkpoints/latest',
       '/checkpoint', '/checkpoint-cert', '/peers', '/events',
     ];
     if (known.includes(path)) throw new HttpError(405, 'bad-method', `${method} is not allowed on ${path}`);

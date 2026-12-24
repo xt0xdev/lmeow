@@ -84,7 +84,71 @@ export interface BackupReleaseTx {
   signature: Bytes;
 }
 
-export type Tx = TransferTx | ReserveReleaseTx | KnownKeyTransferTx | BackupTransferTx | BackupReleaseTx;
+// Type 5: launch a token. Everyday era. Shows the everyday key like a type 0.
+// The whole supply is minted to the issuer. `to` is the issuer. `amount` is the supply.
+export interface TokenCreateTx {
+  version: 1;
+  type: 5;
+  nonce: number;
+  fromPubKey: Bytes;
+  fromBackupHash: Bytes;
+  to: Bytes;
+  amount: bigint;
+  fee: bigint;
+  ticker: Bytes;
+  name: Bytes;
+  decimals: number;
+  signature: Bytes;
+}
+
+// Type 6: a token transfer that shows the everyday key, like a type 0.
+export interface TokenTransferTx {
+  version: 1;
+  type: 6;
+  nonce: number;
+  fromPubKey: Bytes;
+  fromBackupHash: Bytes;
+  to: Bytes;
+  amount: bigint;
+  fee: bigint;
+  tokenId: Bytes;
+  memo: Bytes;
+  signature: Bytes;
+}
+
+// Type 7: a token transfer from an address whose everyday key the chain already stores.
+export interface KnownKeyTokenTransferTx {
+  version: 1;
+  type: 7;
+  nonce: number;
+  from: Bytes;
+  to: Bytes;
+  amount: bigint;
+  fee: bigint;
+  tokenId: Bytes;
+  memo: Bytes;
+  signature: Bytes;
+}
+
+export type Tx =
+  | TransferTx
+  | ReserveReleaseTx
+  | KnownKeyTransferTx
+  | BackupTransferTx
+  | BackupReleaseTx
+  | TokenCreateTx
+  | TokenTransferTx
+  | KnownKeyTokenTransferTx;
+
+export interface Token {
+  id: Bytes;
+  issuer: Bytes;
+  ticker: Bytes;
+  name: Bytes;
+  decimals: number;
+  supply: bigint;
+  createdHeight: number;
+}
 
 export interface BlockHeader {
   version: number;
@@ -131,6 +195,10 @@ export interface StateReader {
   hasBurn(burnId: Bytes): boolean;
   // The key registry: the public key stored for an address hash by its first applied type 0 transfer.
   getPubKey(addressHash: Bytes): Bytes | undefined;
+  // Token methods are optional so older test doubles keep working. A missing method means no tokens.
+  getToken?(tokenId: Bytes): Token | undefined;
+  getTokenByTicker?(ticker: Bytes): Token | undefined;
+  getTokenBalance?(addressHash: Bytes, tokenId: Bytes): bigint;
 }
 
 // Everything a block changes. Keys are lowercase hex.
@@ -139,6 +207,9 @@ export interface StateDelta {
   burns: string[];
   // Keys this block stored in the registry, address hash hex to public key. Undoing the block deletes exactly these.
   keys: Map<string, Bytes>;
+  tokens: Map<string, Token>;
+  // `${addressHex}:${tokenIdHex}` to the balance after this block.
+  tokenBalances: Map<string, bigint>;
   subsidy: bigint;
   fees: bigint;
   released: bigint;

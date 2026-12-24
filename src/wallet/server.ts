@@ -348,7 +348,8 @@ export async function startUiServer(opts: UiOptions): Promise<UiServer> {
             height: h.height,
             direction: out && into ? 'self' : out ? 'out' : 'in',
             other: out ? h.to : h.from,
-            amount: formatAmount(h.amount),
+            type: h.type,
+            amount: h.type === 5 || h.type === 6 || h.type === 7 ? h.amount.toString() : formatAmount(h.amount),
             fee: formatAmount(h.fee),
             memo: h.memo,
           };

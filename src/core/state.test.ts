@@ -36,10 +36,25 @@ class MemState implements StateReader {
   getPubKey(a: Bytes) {
     return this.keys.get(toHex(a));
   }
+  tokens = new Map<string, import('./types.ts').Token>();
+  tokenBalances = new Map<string, bigint>();
+  getToken(id: Bytes) {
+    return this.tokens.get(toHex(id));
+  }
+  getTokenByTicker(ticker: Bytes) {
+    const text = Buffer.from(ticker).toString('utf8');
+    for (const t of this.tokens.values()) if (Buffer.from(t.ticker).toString('utf8') === text) return t;
+    return undefined;
+  }
+  getTokenBalance(a: Bytes, id: Bytes) {
+    return this.tokenBalances.get(`${toHex(a)}:${toHex(id)}`) ?? 0n;
+  }
   commit(d: StateDelta) {
     for (const [k, v] of d.accounts) this.accounts.set(k, v);
     for (const b of d.burns) this.burns.add(b);
     for (const [k, v] of d.keys) this.keys.set(k, v);
+    for (const [k, v] of d.tokens) this.tokens.set(k, v);
+    for (const [k, v] of d.tokenBalances) this.tokenBalances.set(k, v);
   }
 }
 

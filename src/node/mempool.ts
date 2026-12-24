@@ -2,15 +2,23 @@ import {
   ConsensusError,
   checkTxAgainstState,
   checkTxEra,
+  equal,
   isRelease,
+  isTokenCreate,
+  isTokenTransfer,
+  lmeowDebit,
   minFeeForTx,
+  needsStoredKey,
+  storesEverydayKey,
   toHex,
+  tokenFromCreate,
+  tokenIdOf,
   txFee,
   txId,
   txSender,
   txSize,
 } from '../core/index.ts';
-import type { Account, Bytes, Params, StateReader, Tx } from '../core/index.ts';
+import type { Account, Bytes, Params, StateReader, Token, Tx } from '../core/index.ts';
 
 export const MEMPOOL_MAX_TXS = 5000;
 // A byte limit beside the count limit. A type 3 is 16,366 bytes, about five
@@ -93,9 +101,11 @@ function makeEntry(tx: Tx, id: Bytes): Entry {
   return e;
 }
 
-// Only a type 0 stores a key. A type 3 shows the backup key, which is never stored.
+// Types 0, 5 and 6 store a key. A type 3 shows the backup key, which is never stored.
 function queuedKey(queued: Entry[]): Bytes | undefined {
-  for (const e of queued) if (e.tx.type === 0) return e.tx.fromPubKey;
+  for (const e of queued) {
+    if (storesEverydayKey(e.tx) && 'fromPubKey' in e.tx) return e.tx.fromPubKey;
+  }
   return undefined;
 }
 
@@ -200,6 +210,13 @@ export class Mempool {
       hasBurn: (b) => this.burns.has(toHex(b)) || state.hasBurn(b),
       // A type 2 may follow a queued type 0 from the same sender, which will store the key first.
       getPubKey: (addr) => state.getPubKey(addr) ?? (toHex(addr) === entry.senderHex ? queuedKey(queued) : undefined),
+      // A transfer may only spend a token that is already on chain or that this
+      // same sender launched earlier in the queue. Seeing another sender's
+      // unmined launch would let a later template pick the transfer without it.
+      getToken: (id) => queuedToken(state, queued, id, height),
+      // A ticker is unique across the whole waiting list, not just this sender.
+      getTokenByTicker: (ticker) => queuedTokenByTicker(state, this.allEntries(), ticker, height),
+      getTokenBalance: (addr, id) => queuedTokenBalance(state, queued, addr, id, height),
     };
     try {
       checkTxAgainstState(this.params, tx, view, height);
@@ -242,26 +259,38 @@ export class Mempool {
       else groups.set(e.senderHex, [e]);
     }
 
+    const takenTickers = new Set<string>();
     for (const group of groups.values()) {
       group.sort((a, b) => a.tx.nonce - b.tx.nonce);
       const acct = state.getAccount(group[0].sender) ?? { balance: 0n, nonce: 0 };
       let nonce = acct.nonce;
       let balance = acct.balance;
       let keyKnown = state.getPubKey(group[0].sender) !== undefined;
+      const kept: Entry[] = [];
       for (const e of group) {
         if (e.tx.nonce < nonce) continue;
         if (e.tx.nonce > nonce) break;
         if (!rightEra(this.params, e.tx, height)) break;
-        const cost = e.tx.amount + e.fee;
+        const cost = lmeowDebit(e.tx);
         if (cost > balance) break;
-        if (e.tx.type === 2 && !keyKnown) break;
+        if (needsStoredKey(e.tx) && !keyKnown) break;
         if (isRelease(e.tx)) {
           const burn = toHex(e.tx.burnId);
           if (this.burns.has(burn) || state.hasBurn(e.tx.burnId)) break;
         }
+        if (isTokenCreate(e.tx)) {
+          const ticker = Buffer.from(e.tx.ticker).toString('utf8');
+          if (takenTickers.has(ticker) || state.getTokenByTicker?.(e.tx.ticker)) break;
+        }
+        if (isTokenTransfer(e.tx)) {
+          if (!queuedToken(state, kept, e.tx.tokenId, height)) break;
+          if (queuedTokenBalance(state, kept, e.sender, e.tx.tokenId, height) < e.tx.amount) break;
+        }
         if (!this.hasRoom(e)) break;
         this.insert(e);
-        if (e.tx.type === 0) keyKnown = true;
+        kept.push(e);
+        if (isTokenCreate(e.tx)) takenTickers.add(Buffer.from(e.tx.ticker).toString('utf8'));
+        if (storesEverydayKey(e.tx)) keyKnown = true;
         nonce++;
         balance -= cost;
       }
@@ -273,10 +302,12 @@ export class Mempool {
   // Types 1 and 4 count together against the release limit. `height` is the
   // height of the block. A transaction of the wrong era for it is never picked,
   // and neither is anything after it from the same sender.
-  select(maxBodyBytes: number, maxReleases: number, height: number): Tx[] {
+  select(maxBodyBytes: number, maxReleases: number, height: number, maxCreates = this.params.maxTokenCreatesPerBlock): Tx[] {
     const out: Tx[] = [];
     let bodyBytes = 4;
     let releases = 0;
+    let creates = 0;
+    const pickedTickers = new Set<string>();
     // The next transfer of each sender in a heap, dearest first. Equal fees per byte go in the order
     // the senders joined the list. Before this every pick looked at every sender: with 5,000 senders
     // one template took about a second (fault NN3, 2026-12-23).
@@ -293,12 +324,20 @@ export class Mempool {
     while (heap.length > 0 && bodyBytes + smallest <= maxBodyBytes) {
       const head = heap[0];
       const best = head.queue[head.i];
+      const ticker = isTokenCreate(best.tx) ? Buffer.from(best.tx.ticker).toString('utf8') : '';
       const fits =
-        bodyBytes + best.size <= maxBodyBytes && (!isRelease(best.tx) || releases < maxReleases) && rightEra(this.params, best.tx, height);
+        bodyBytes + best.size <= maxBodyBytes &&
+        (!isRelease(best.tx) || releases < maxReleases) &&
+        (!isTokenCreate(best.tx) || (creates < maxCreates && !pickedTickers.has(ticker))) &&
+        rightEra(this.params, best.tx, height);
       if (fits) {
         out.push(best.tx);
         bodyBytes += best.size;
         if (isRelease(best.tx)) releases++;
+        if (isTokenCreate(best.tx)) {
+          creates++;
+          pickedTickers.add(ticker);
+        }
         head.i++;
       }
       if (!fits || head.i >= head.queue.length) {
@@ -311,10 +350,14 @@ export class Mempool {
     return out;
   }
 
+  private allEntries(): Entry[] {
+    return [...this.byId.values()];
+  }
+
   private afterQueue(base: Account | undefined, queued: Entry[]): Account {
     const acct = base ?? { balance: 0n, nonce: 0 };
     let spend = 0n;
-    for (const e of queued) spend += e.tx.amount + e.fee;
+    for (const e of queued) spend += lmeowDebit(e.tx);
     return { balance: acct.balance - spend, nonce: acct.nonce + queued.length };
   }
 
@@ -377,4 +420,42 @@ export class Mempool {
     this.byId.delete(e.idHex);
     this.totalBytes -= e.size;
   }
+}
+
+function queuedToken(state: StateReader, queued: Entry[], id: Bytes, height: number): Token | undefined {
+  const stored = state.getToken?.(id);
+  if (stored) return stored;
+  for (const e of queued) {
+    if (!isTokenCreate(e.tx)) continue;
+    const created = tokenFromCreate(txSender(e.tx), e.tx.nonce, e.tx.ticker, e.tx.name, e.tx.decimals, e.tx.amount, height);
+    if (equal(created.id, id)) return created;
+  }
+  return undefined;
+}
+
+function queuedTokenByTicker(state: StateReader, queued: Entry[], ticker: Bytes, height: number): Token | undefined {
+  const stored = state.getTokenByTicker?.(ticker);
+  if (stored) return stored;
+  for (const e of queued) {
+    if (isTokenCreate(e.tx) && equal(e.tx.ticker, ticker)) {
+      return tokenFromCreate(txSender(e.tx), e.tx.nonce, e.tx.ticker, e.tx.name, e.tx.decimals, e.tx.amount, height);
+    }
+  }
+  return undefined;
+}
+
+function queuedTokenBalance(state: StateReader, queued: Entry[], addr: Bytes, id: Bytes, height: number): bigint {
+  let bal = state.getTokenBalance?.(addr, id) ?? 0n;
+  const who = toHex(addr);
+  for (const e of queued) {
+    if (isTokenCreate(e.tx)) {
+      const created = tokenIdOf(txSender(e.tx), e.tx.nonce, e.tx.ticker);
+      if (equal(created, id) && toHex(txSender(e.tx)) === who) bal += e.tx.amount;
+    } else if (isTokenTransfer(e.tx) && equal(e.tx.tokenId, id)) {
+      if (toHex(txSender(e.tx)) === who) bal -= e.tx.amount;
+      if (toHex(e.tx.to) === who) bal += e.tx.amount;
+    }
+  }
+  void height;
+  return bal;
 }

@@ -19,6 +19,7 @@ export interface AccountInfo {
 export interface HistoryItem {
   txid: string;
   height: number | null;
+  type: number;
   from: string;
   to: string;
   amount: bigint;
@@ -99,6 +100,7 @@ export class NodeClient {
       return {
         txid: String(item.txid ?? t.id ?? t.txid ?? ''),
         height: typeof height === 'number' ? height : typeof height === 'string' && /^\d+$/.test(height) ? Number(height) : null,
+        type: typeof t.type === 'number' ? t.type : typeof t.type === 'string' && /^\d+$/.test(t.type) ? Number(t.type) : 0,
         from: String(t.from ?? ''),
         to: String(t.to ?? ''),
         amount: toBig(t.amount ?? 0, 'amount'),

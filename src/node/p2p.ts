@@ -302,6 +302,10 @@ export const PEER_FAULT_TX_CODES: ReadonlySet<string> = new Set([
   'memo-too-long',
   'bad-release-amount',
   'bad-signature',
+  'bad-ticker',
+  'bad-token-name',
+  'bad-decimals',
+  'bad-token-create',
 ]);
 const MAX_ADDRESSES = 1_000;
 

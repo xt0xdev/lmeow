@@ -106,6 +106,8 @@ export function genesisState(params: Params): StateDelta {
     accounts: new Map([[reserve, { balance: params.premine, nonce: 0 }]]),
     burns: [],
     keys: new Map(),
+    tokens: new Map(),
+    tokenBalances: new Map(),
     subsidy: 0n,
     fees: 0n,
     released: 0n,

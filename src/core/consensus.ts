@@ -6,7 +6,7 @@ import { merkleRoot } from './hash.ts';
 import { ConsensusError } from './errors.ts';
 import { blockId, serializeBody, txIds } from './block.ts';
 import { isAuxVersion } from './header.ts';
-import { isRelease } from './tx.ts';
+import { isRelease, isTokenCreate } from './tx.ts';
 import { medianTimePast, nextDifficulty, requiredDifficulty } from './difficulty.ts';
 import { checkVersion, checkWork } from './pow.ts';
 
@@ -56,6 +56,11 @@ export function validateBlockBody(params: Params, block: Block): void {
   const releases = block.txs.filter(isRelease).length;
   if (releases > params.maxReleasesPerBlock) {
     fail('too-many-releases', `${releases} reserve releases in one block, limit ${params.maxReleasesPerBlock}`);
+  }
+
+  const creates = block.txs.filter(isTokenCreate).length;
+  if (creates > params.maxTokenCreatesPerBlock) {
+    fail('too-many-token-creates', `${creates} token launches in one block, limit ${params.maxTokenCreatesPerBlock}`);
   }
 
   const seen = new Set<string>();
