@@ -1,0 +1,14 @@
+Uniswap v2 core license
+
+The Uniswap v2 core contracts (https://github.com/Uniswap/v2-core) are
+licensed under the GNU General Public License v3.0 (GPL-3.0).
+
+This folder is a clean TypeScript implementation of the published
+constant-product rules used by that design: pair reserves, LP shares,
+mint, burn, swap, the 0.3% fee, integer rounding in the pool's favor,
+the first-deposit minimum liquidity lock, and a minimum-output bound.
+It is not a copy of the Solidity sources.
+
+The rest of the LMEOW repository is MIT. This DEX folder is kept
+separate from chain consensus. A later port of these rules into
+consensus is a different change and would need its own license review.
