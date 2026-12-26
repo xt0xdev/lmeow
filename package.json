@@ -23,7 +23,7 @@
     "localnet": "node scripts/localnet/start.ts",
     "pack-wallet": "node scripts/pack/pack.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "node --test --test-concurrency=1 \"src/**/*.test.ts\" \"scripts/**/*.test.ts\""
+    "test": "node --test --test-concurrency=1 \"src/**/*.test.ts\" \"scripts/**/*.test.ts\" \"dex/**/*.test.ts\""
   },
   "dependencies": {
     "@noble/curves": "2.5.0",
