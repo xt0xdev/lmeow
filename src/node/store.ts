@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:net';
 import type { Server } from 'node:net';
 import { join, resolve } from 'node:path';
-import type { Account, Bytes, Token } from '../core/index.ts';
+import type { Account, Bytes, Pool, Token } from '../core/index.ts';
 
 export const STATUS_VALID = 0;
 export const STATUS_INVALID = 1;
@@ -28,6 +28,8 @@ export interface UndoRecord {
   released: string;
   tokens?: string[];
   tokenBalances?: { key: string; balance: string | null }[];
+  pools?: { token: string; pool: { lmeow: string; token: string; lp: string } | null }[];
+  lpBalances?: { key: string; balance: string | null }[];
 }
 
 const SCHEMA = `
@@ -51,10 +53,15 @@ CREATE TABLE IF NOT EXISTS certs (serial INTEGER PRIMARY KEY, raw BLOB NOT NULL)
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS tokens (
   id BLOB PRIMARY KEY, issuer BLOB NOT NULL, ticker TEXT NOT NULL UNIQUE,
-  name BLOB NOT NULL, decimals INTEGER NOT NULL, supply TEXT NOT NULL, created INTEGER NOT NULL);
+  name BLOB NOT NULL, decimals INTEGER NOT NULL, supply TEXT NOT NULL, created INTEGER NOT NULL,
+  metadata BLOB NOT NULL DEFAULT X'');
 CREATE TABLE IF NOT EXISTS token_balances (
   addr BLOB NOT NULL, token BLOB NOT NULL, balance TEXT NOT NULL, PRIMARY KEY (addr, token));
 CREATE INDEX IF NOT EXISTS token_balances_token ON token_balances(token);
+CREATE TABLE IF NOT EXISTS pools (
+  token BLOB PRIMARY KEY, lmeow TEXT NOT NULL, token_amt TEXT NOT NULL, lp TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS lp_balances (
+  addr BLOB NOT NULL, token BLOB NOT NULL, balance TEXT NOT NULL, PRIMARY KEY (addr, token));
 `;
 
 // sha256 of the stored header bytes, then the proof bytes (see the auxsum column).
@@ -340,6 +347,8 @@ export class Store {
     // that has a proof, after its work check passed. NULL for every other block and in rows written
     // before this column existed.
     if (!columns.some((c) => c.name === 'auxsum')) this.db.exec('ALTER TABLE blocks ADD COLUMN auxsum BLOB');
+    const tokenColumns = this.db.prepare('PRAGMA table_info(tokens)').all() as { name: string }[];
+    if (!tokenColumns.some((c) => c.name === 'metadata')) this.db.exec("ALTER TABLE tokens ADD COLUMN metadata BLOB NOT NULL DEFAULT X''");
     const p = (sql: string) => this.db.prepare(sql);
     return {
       putBlock: p('INSERT OR IGNORE INTO blocks (id, height, prev, work, status, header, body, aux, auxsum) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
@@ -383,15 +392,23 @@ export class Store {
       getMeta: p('SELECT v FROM meta WHERE k = ?'),
       putMeta: p('INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)'),
       delMeta: p('DELETE FROM meta WHERE k = ?'),
-      getToken: p('SELECT id, issuer, ticker, name, decimals, supply, created FROM tokens WHERE id = ?'),
-      getTokenByTicker: p('SELECT id, issuer, ticker, name, decimals, supply, created FROM tokens WHERE ticker = ?'),
-      putToken: p('INSERT INTO tokens (id, issuer, ticker, name, decimals, supply, created) VALUES (?, ?, ?, ?, ?, ?, ?)'),
+      getToken: p('SELECT id, issuer, ticker, name, decimals, supply, created, metadata FROM tokens WHERE id = ?'),
+      getTokenByTicker: p('SELECT id, issuer, ticker, name, decimals, supply, created, metadata FROM tokens WHERE ticker = ?'),
+      putToken: p('INSERT INTO tokens (id, issuer, ticker, name, decimals, supply, created, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'),
       delToken: p('DELETE FROM tokens WHERE id = ?'),
-      listTokens: p('SELECT id, issuer, ticker, name, decimals, supply, created FROM tokens ORDER BY created, ticker LIMIT ?'),
+      listTokens: p('SELECT id, issuer, ticker, name, decimals, supply, created, metadata FROM tokens ORDER BY created, ticker LIMIT ?'),
       getTokenBalance: p('SELECT balance FROM token_balances WHERE addr = ? AND token = ?'),
       putTokenBalance: p('INSERT OR REPLACE INTO token_balances (addr, token, balance) VALUES (?, ?, ?)'),
       delTokenBalance: p('DELETE FROM token_balances WHERE addr = ? AND token = ?'),
       listTokenBalances: p('SELECT token, balance FROM token_balances WHERE addr = ?'),
+      getPool: p('SELECT token, lmeow, token_amt, lp FROM pools WHERE token = ?'),
+      putPool: p('INSERT OR REPLACE INTO pools (token, lmeow, token_amt, lp) VALUES (?, ?, ?, ?)'),
+      delPool: p('DELETE FROM pools WHERE token = ?'),
+      listPools: p('SELECT token, lmeow, token_amt, lp FROM pools'),
+      getLpBalance: p('SELECT balance FROM lp_balances WHERE addr = ? AND token = ?'),
+      putLpBalance: p('INSERT OR REPLACE INTO lp_balances (addr, token, balance) VALUES (?, ?, ?)'),
+      delLpBalance: p('DELETE FROM lp_balances WHERE addr = ? AND token = ?'),
+      listLpBalances: p('SELECT token, balance FROM lp_balances WHERE addr = ?'),
     };
   }
 
@@ -593,7 +610,7 @@ export class Store {
   }
 
   putToken(token: Token): void {
-    this.s.putToken.run(token.id, token.issuer, tickerText(token.ticker), token.name, token.decimals, token.supply.toString(), token.createdHeight);
+    this.s.putToken.run(token.id, token.issuer, tickerText(token.ticker), token.name, token.decimals, token.supply.toString(), token.createdHeight, token.metadata ?? new Uint8Array(0));
   }
 
   delToken(id: Bytes): void {
@@ -616,6 +633,37 @@ export class Store {
 
   listTokenBalances(addr: Bytes): { tokenId: Bytes; balance: bigint }[] {
     return this.s.listTokenBalances.all(addr).map((r) => ({ tokenId: r.token as Bytes, balance: BigInt(r.balance as string) }));
+  }
+
+  getPool(tokenId: Bytes): Pool | undefined {
+    const r = this.s.getPool.get(tokenId);
+    return r ? poolFromRow(r) : undefined;
+  }
+
+  putPool(pool: Pool): void {
+    this.s.putPool.run(pool.tokenId, pool.lmeow.toString(), pool.token.toString(), pool.lpSupply.toString());
+  }
+
+  delPool(tokenId: Bytes): void {
+    this.s.delPool.run(tokenId);
+  }
+
+  listPools(): Pool[] {
+    return this.s.listPools.all().map(poolFromRow);
+  }
+
+  getLpBalance(addr: Bytes, tokenId: Bytes): bigint {
+    const r = this.s.getLpBalance.get(addr, tokenId);
+    return r ? BigInt(r.balance as string) : 0n;
+  }
+
+  putLpBalance(addr: Bytes, tokenId: Bytes, balance: bigint): void {
+    if (balance === 0n) this.s.delLpBalance.run(addr, tokenId);
+    else this.s.putLpBalance.run(addr, tokenId, balance.toString());
+  }
+
+  listLpBalances(addr: Bytes): { tokenId: Bytes; balance: bigint }[] {
+    return this.s.listLpBalances.all(addr).map((r) => ({ tokenId: r.token as Bytes, balance: BigInt(r.balance as string) }));
   }
 
   allCheckpoints(): Bytes[] {
@@ -672,6 +720,15 @@ function tokenBytes(value: unknown): Bytes {
   return new Uint8Array(Buffer.from(String(value), 'utf8'));
 }
 
+function poolFromRow(r: Record<string, unknown>): Pool {
+  return {
+    tokenId: r.token as Bytes,
+    lmeow: BigInt(r.lmeow as string),
+    token: BigInt(r.token_amt as string),
+    lpSupply: BigInt(r.lp as string),
+  };
+}
+
 function tokenFromRow(r: Record<string, unknown>): Token {
   return {
     id: r.id as Bytes,
@@ -681,5 +738,6 @@ function tokenFromRow(r: Record<string, unknown>): Token {
     decimals: Number(r.decimals),
     supply: BigInt(r.supply as string),
     createdHeight: Number(r.created),
+    metadata: tokenBytes(r.metadata ?? new Uint8Array(0)),
   };
 }

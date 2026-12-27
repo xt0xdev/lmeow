@@ -108,6 +108,8 @@ export function genesisState(params: Params): StateDelta {
     keys: new Map(),
     tokens: new Map(),
     tokenBalances: new Map(),
+    pools: new Map(),
+    lpBalances: new Map(),
     subsidy: 0n,
     fees: 0n,
     released: 0n,

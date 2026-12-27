@@ -62,6 +62,9 @@ export interface Params {
   // Extra LMEOW, on top of the byte fee, paid to the miner of a token launch.
   tokenCreateFee: bigint;
   maxTokenCreatesPerBlock: number;
+  // Token metadata. null: type 11 launches are refused. A number S: blocks at height S and above accept them.
+  metadataSwitchHeight: number | null;
+  maxTokenMetadataBytes: number;
 
   difficultyWindow: number;
   medianTimeSpan: number;
@@ -112,6 +115,8 @@ const shared = {
   maxTokenDecimals: 8,
   tokenCreateFee: 1n * COIN,
   maxTokenCreatesPerBlock: 20,
+  metadataSwitchHeight: 1,
+  maxTokenMetadataBytes: 256,
   difficultyWindow: 90,
   medianTimeSpan: 11,
   maxReorgDepth: 10,
@@ -223,6 +228,11 @@ export function auxEraAt(params: Params, height: number): boolean {
 // True when a block at this height accepts token launches and token transfers.
 export function tokenEraAt(params: Params, height: number): boolean {
   return params.tokenSwitchHeight !== null && height >= params.tokenSwitchHeight;
+}
+
+// True when a block at this height accepts a type 11 launch with a metadata field.
+export function metadataEraAt(params: Params, height: number): boolean {
+  return params.metadataSwitchHeight !== null && height >= params.metadataSwitchHeight;
 }
 
 export function getParams(name: NetworkName): Params {

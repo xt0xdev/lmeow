@@ -372,9 +372,9 @@ function histItem(h) {
   row.className = 'row';
   const what = document.createElement('span');
   what.className = h.direction === 'in' ? 'in' : 'out';
-  const tokenMove = h.type === 5 || h.type === 6 || h.type === 7;
+  const tokenMove = h.type === 5 || h.type === 6 || h.type === 7 || h.type === 11;
   what.textContent = tokenMove
-    ? (h.type === 5 ? 'Launched a token, supply ' : h.direction === 'in' ? 'Received token amount ' : h.direction === 'self' ? 'Token transfer to yourself ' : 'Sent token amount ') + h.amount
+    ? (h.type === 5 || h.type === 11 ? 'Launched a token, supply ' : h.direction === 'in' ? 'Received token amount ' : h.direction === 'self' ? 'Token transfer to yourself ' : 'Sent token amount ') + h.amount
     : (h.direction === 'in' ? 'Received ' : h.direction === 'self' ? 'To yourself ' : 'Sent ') + h.amount + ' LMEOW';
   const where = document.createElement('span');
   where.className = 'where';

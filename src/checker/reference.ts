@@ -5,7 +5,7 @@
 // Protocol 2 (a switch height): the block reader and the header rule are this file's own copy of
 // the rule (readBlock, judgeHeader, guardDifficulty), written from docs/design/MERGED_MINING_WP3_ORDER.md
 // and tested against src/core. They call only the node's hash, work, proof and base difficulty functions.
-import type { Account, Block, BlockHeader, Bytes, Params, StateDelta, StateReader, Token, Tx } from '../core/index.ts';
+import type { Account, Block, BlockHeader, Bytes, Params, Pool, StateDelta, StateReader, Token, Tx } from '../core/index.ts';
 import {
   ConsensusError,
   GUARD_GRACE_T,
@@ -24,9 +24,19 @@ import {
   genesisBlock,
   genesisState,
   isBackupTx,
+  isDexTx,
+  isPoolLiquidity,
   isRelease,
+  isRemoveLiquidity,
+  isSwap,
   lmeowCredit,
   lmeowDebit,
+  poolAfterAdd,
+  poolAfterRemove,
+  poolAfterSwap,
+  quoteAdd,
+  quoteRemove,
+  quoteSwap,
   needsStoredKey,
   storesEverydayKey,
   medianTimePast,
@@ -187,6 +197,8 @@ interface Undo {
   burns: string[];
   tokens: string[];
   tokenBalances: Map<string, bigint | undefined>;
+  pools: Map<string, Pool | undefined>;
+  lpBalances: Map<string, bigint | undefined>;
 }
 
 interface Link {
@@ -240,6 +252,8 @@ export class Reference {
   private readonly tokens = new Map<string, Token>();
   private readonly tickers = new Map<string, string>();
   private readonly tokenBalances = new Map<string, bigint>();
+  private readonly pools = new Map<string, Pool>();
+  private readonly lpBalances = new Map<string, bigint>();
   private readonly chain: Link[] = [];
   // STATUS accounts: the reserve, every sender, receiver and miner on the present chain.
   private readonly counted = new Set<string>();
@@ -323,6 +337,8 @@ export class Reference {
         return id ? this.tokens.get(id) : undefined;
       },
       getTokenBalance: (a, id) => this.tokenBalances.get(`${toHex(a)}:${toHex(id)}`) ?? 0n,
+      getPool: (id) => this.pools.get(toHex(id)),
+      getLpBalance: (a, id) => this.lpBalances.get(`${toHex(a)}:${toHex(id)}`) ?? 0n,
     };
   }
 
@@ -333,11 +349,13 @@ export class Reference {
     const out: PrepareEntry[] = [];
     for (const tx of block.txs) {
       let key: Bytes | null;
-      if (tx.type === 0 || tx.type === 1 || tx.type === 5 || tx.type === 6) key = tx.fromPubKey;
+      if (tx.type === 0 || tx.type === 1 || tx.type === 5 || tx.type === 6 || tx.type === 8 || tx.type === 9 || tx.type === 10 || tx.type === 11) key = tx.fromPubKey;
       else if (tx.type === 3 || tx.type === 4) key = tx.fromBackupPubKey;
-      else {
+      else if (tx.type === 2 || tx.type === 7) {
         const h = toHex(tx.from);
         key = this.keys.get(h) ?? added.get(h) ?? null;
+      } else {
+        key = null;
       }
       if (storesEverydayKey(tx) && 'fromPubKey' in tx) {
         const h = toHex(txSender(tx));
@@ -563,6 +581,7 @@ export class Reference {
   private overflows(block: Block, count: number, withMiner: boolean, delta?: StateDelta): boolean {
     const bal = new Map<string, bigint>();
     const get = (a: Bytes) => bal.get(toHex(a)) ?? this.account(a).balance;
+    const pools = new Map(this.pools);
     let fees = 0n;
     let over = false;
     for (let i = 0; i < count; i++) {
@@ -570,7 +589,34 @@ export class Reference {
       const fee = isRelease(tx) ? 0n : tx.fee;
       const from = txSender(tx);
       bal.set(toHex(from), get(from) - lmeowDebit(tx));
-      const to = get(tx.to) + lmeowCredit(tx);
+      let credit = lmeowCredit(tx);
+      if (isDexTx(tx)) {
+        const key = toHex(tx.tokenId);
+        const pool = pools.get(key);
+        try {
+          if (isPoolLiquidity(tx)) {
+            const add = quoteAdd(pool, tx.amount, tx.tokenAmount);
+            credit = tx.amount - add.lmeow;
+            pools.set(key, poolAfterAdd(tx.tokenId, pool, add));
+          } else if (pool && isSwap(tx) && tx.side === 1) {
+            const out = quoteSwap(tx.amount, pool.token, pool.lmeow);
+            credit = out;
+            pools.set(key, poolAfterSwap(pool, 1, tx.amount, out));
+          } else if (pool && isSwap(tx)) {
+            const out = quoteSwap(tx.amount, pool.lmeow, pool.token);
+            pools.set(key, poolAfterSwap(pool, 0, tx.amount, out));
+          } else if (pool && isRemoveLiquidity(tx)) {
+            const out = quoteRemove(pool, tx.amount);
+            credit = out.lmeow;
+            const next = poolAfterRemove(pool, tx.amount, out);
+            if (next) pools.set(key, next);
+            else pools.delete(key);
+          }
+        } catch {
+          credit = 0n;
+        }
+      }
+      const to = get(tx.to) + credit;
       bal.set(toHex(tx.to), to);
       fees += fee;
       if (to > U64_MAX) over = true;
@@ -591,7 +637,7 @@ export class Reference {
   }
 
   private commit(block: Block, delta: StateDelta): Answer {
-    const undo: Undo = { accounts: new Map(), keys: [], burns: [], tokens: [], tokenBalances: new Map() };
+    const undo: Undo = { accounts: new Map(), keys: [], burns: [], tokens: [], tokenBalances: new Map(), pools: new Map(), lpBalances: new Map() };
     for (const [k, v] of delta.accounts) {
       if (!undo.accounts.has(k)) undo.accounts.set(k, this.accounts.get(k));
       this.accounts.set(k, v);
@@ -615,6 +661,16 @@ export class Reference {
       if (!undo.tokenBalances.has(k)) undo.tokenBalances.set(k, this.tokenBalances.get(k));
       if (balance === 0n) this.tokenBalances.delete(k);
       else this.tokenBalances.set(k, balance);
+    }
+    for (const [k, pool] of delta.pools) {
+      if (!undo.pools.has(k)) undo.pools.set(k, this.pools.get(k));
+      if (pool === undefined) this.pools.delete(k);
+      else this.pools.set(k, pool);
+    }
+    for (const [k, balance] of delta.lpBalances) {
+      if (!undo.lpBalances.has(k)) undo.lpBalances.set(k, this.lpBalances.get(k));
+      if (balance === 0n) this.lpBalances.delete(k);
+      else this.lpBalances.set(k, balance);
     }
     const parent = this.chain[this.chain.length - 1];
     const d = blockDigest(
@@ -659,6 +715,14 @@ export class Reference {
     for (const [k, v] of u.tokenBalances) {
       if (v === undefined) this.tokenBalances.delete(k);
       else this.tokenBalances.set(k, v);
+    }
+    for (const [k, v] of u.pools) {
+      if (v === undefined) this.pools.delete(k);
+      else this.pools.set(k, v);
+    }
+    for (const [k, v] of u.lpBalances) {
+      if (v === undefined) this.lpBalances.delete(k);
+      else this.lpBalances.set(k, v);
     }
     const tip = this.chain[this.chain.length - 1];
     return answer(STATUS.OK, new Writer().bytes(tip.id).bytes(tip.d).u64(tip.header.height).finish());

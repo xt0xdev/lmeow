@@ -8,6 +8,7 @@ export * from './keys.ts';
 export * from './address.ts';
 export * from './tx.ts';
 export * from './tokens.ts';
+export * from './dex.ts';
 export { readHeader, AUX_VERSION_BIT, soloVersion, auxVersion, isAuxVersion } from './header.ts';
 export * from './block.ts';
 export * from './auxpow.ts';

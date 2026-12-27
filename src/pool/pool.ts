@@ -1792,7 +1792,7 @@ export class Pool {
     try {
       const tx = parseTx(fromHex(p.hex));
       if (toHex(txId(tx)) !== p.txid) return damaged('they do not give its txid');
-      if (tx.type === 1 || tx.type === 4 || tx.type === 5 || tx.type === 6 || tx.type === 7) return damaged('they are not a payment');
+      if (tx.type === 1 || tx.type === 4 || tx.type === 5 || tx.type === 6 || tx.type === 7 || tx.type === 8 || tx.type === 9 || tx.type === 10 || tx.type === 11) return damaged('they are not a payment');
       if (tx.nonce !== p.nonce) return damaged(`they carry nonce ${tx.nonce}`);
       if (!equal(tx.to, decodeAddress(this.cfg.params, p.address))) return damaged('they pay another address');
       if (tx.amount + tx.fee !== BigInt(p.amount)) return damaged('they carry another amount');

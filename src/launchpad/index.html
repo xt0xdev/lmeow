@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080814">
+  <title>LMEOW launchpad</title>
+  <link rel="icon" href="/skin/icon.png" type="image/png">
+  <link rel="preload" href="/skin/fonts/space-grotesk-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/skin/skin.css">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body data-tab="launch">
+<header class="mast">
+  <div class="nav-inner">
+    <a class="brand" href="/" aria-label="LMEOW launchpad">
+      <img src="/skin/icon.png" width="44" height="45" alt="">
+      <img src="/skin/wordmark.svg" alt="LMEOW" width="119" height="22">
+    </a>
+    <nav aria-label="Pages">
+      <a href="/" data-tab-link="launch">Launchpad</a>
+      <a href="/lp" data-tab-link="lp">LP</a>
+      <a href="/swap" data-tab-link="swap">Swap</a>
+      <a href="/faucet" data-tab-link="faucet">Faucet</a>
+      <a href="/wallet" data-tab-link="wallet">Wallet</a>
+      <a href="/explorer" data-tab-link="explorer">Explorer</a>
+    </nav>
+    <div class="wallet-slot">
+      <button type="button" class="wallet-chip" id="walletBtn" aria-expanded="false" aria-controls="walletMenu">
+        <span class="wallet-avatar" id="walletAvatar" aria-hidden="true"></span>
+        <span id="walletLabel">Connect wallet</span>
+      </button>
+      <div class="wallet-menu ph-menu" id="walletMenu" hidden>
+        <div class="ph-select">
+          <button type="button" class="ph-select-btn" id="walletSelectBtn" aria-haspopup="listbox" aria-expanded="false">
+            <span class="ph-token-icon" id="walletSelectIcon">1</span>
+            <span class="ph-select-copy">
+              <strong id="walletSelectName">MyWallet 01</strong>
+              <small id="walletSelectMeta">empty</small>
+            </span>
+            <span class="ph-chevron" aria-hidden="true"></span>
+          </button>
+          <div class="ph-select-menu" id="walletSelectMenu" hidden role="listbox"></div>
+          <select id="walletPick" class="ph-native" tabindex="-1" aria-hidden="true">
+            <option value="mine:0">MyWallet 01 — not created</option>
+            <option value="0">Test Wallet 1 — empty</option>
+            <option value="1">Test Wallet 2 — empty</option>
+            <option value="2">Test Wallet 3 — empty</option>
+          </select>
+        </div>
+        <div class="ph-balance">
+          <div id="balance">0 LMEOW</div>
+          <div class="mono" id="address">none</div>
+        </div>
+        <div class="ph-select">
+          <button type="button" class="ph-select-btn" id="tokenSelectBtn" aria-haspopup="listbox" aria-expanded="false">
+            <span class="ph-token-icon" id="tokenSelectIcon">L</span>
+            <span class="ph-select-copy">
+              <strong id="tokenSelectTicker">LMEOW</strong>
+              <small id="tokenSelectBal">0 LMEOW</small>
+            </span>
+            <span class="ph-chevron" aria-hidden="true"></span>
+          </button>
+          <div class="ph-select-menu" id="tokenSelectMenu" hidden role="listbox"></div>
+        </div>
+        <div class="ph-actions">
+          <button type="button" class="ph-action" id="receiveBtn">Receive</button>
+          <button type="button" class="ph-action" id="sendBtn">Send</button>
+        </div>
+        <div id="walletHome">
+          <p class="ph-section">Tokens</p>
+          <div id="tokenBalances">Create a wallet to see token balances.</div>
+          <p class="ph-section">LP</p>
+          <div id="lpBalances">Create a wallet to see LP balances.</div>
+        </div>
+        <div id="receivePanel" hidden>
+          <p class="ph-section">Receive</p>
+          <p>Share this address to receive LMEOW or any token.</p>
+          <div class="mono" id="receiveAddress">none</div>
+          <button type="button" class="action primary" id="copyAddress">Copy address</button>
+          <button type="button" class="action secondary" id="receiveBack">Back</button>
+        </div>
+        <div id="sendPanel" hidden>
+          <p class="ph-section">Send</p>
+          <label>To</label>
+          <div class="ph-select">
+            <button type="button" class="ph-select-btn" id="sendToBtn" aria-haspopup="listbox" aria-expanded="false">
+              <span class="ph-token-icon" id="sendToIcon">→</span>
+              <span class="ph-select-copy">
+                <strong id="sendToName">Choose a wallet</strong>
+                <small id="sendToMeta">or paste an address</small>
+              </span>
+              <span class="ph-chevron" aria-hidden="true"></span>
+            </button>
+            <div class="ph-select-menu" id="sendToMenu" hidden role="listbox"></div>
+            <select id="sendTo" class="ph-native" tabindex="-1" aria-hidden="true"></select>
+          </div>
+          <input id="sendToAddr" class="mono" placeholder="Paste an address">
+          <label>Amount</label>
+          <input id="sendAmount" value="1">
+          <button type="button" class="action primary" id="send">Send</button>
+          <button type="button" class="action secondary" id="sendBack">Back</button>
+        </div>
+        <p class="tool-link-row"><button type="button" class="tool-link" id="testWalletToggle">Test wallet tools</button></p>
+        <div id="testWalletTools" hidden>
+          <button type="button" class="action primary" id="newWallet">Create Test Wallet</button>
+          <label>Restore from 24 words</label>
+          <textarea id="restoreWords" rows="3" placeholder="word word word …"></textarea>
+          <button type="button" class="action secondary" id="restore">Restore into an empty slot</button>
+          <button type="button" class="action secondary" id="showWords">Show 24 words</button>
+          <p class="mono" id="mnemonic"></p>
+        </div>
+        <div id="mineWalletTools" hidden>
+          <label>Password for My wallet</label>
+          <input id="minePassword" type="password" autocomplete="current-password">
+          <button type="button" class="action primary" id="unlockMine">Unlock My wallet</button>
+          <button type="button" class="action secondary" id="lockMine">Lock My wallet</button>
+          <label for="autoLock">Auto-lock My wallet</label>
+          <select id="autoLock">
+            <option value="60000">1 minute</option>
+            <option value="300000" selected>5 minutes</option>
+            <option value="900000">15 minutes</option>
+            <option value="1800000">30 minutes</option>
+          </select>
+          <p><a href="/wallet">Open the Wallet page</a> to create, export, or restore My wallet.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+  <p class="chain-bar" id="chain">Connecting to the node…</p>
+</header>
+<main class="part grid-skin">
+  <div class="wrap">
+    <div class="page-intro launch-only">
+      <p class="tag">Local test network</p>
+      <h1>Launch a token</h1>
+      <p class="lead">Create a test token on the local LMEOW chain. Connect a wallet from the top of the page, then launch.</p>
+    </div>
+    <p id="notice">Ready.</p>
+
+    <div class="grid launch-only">
+      <section class="panel">
+        <h2>Launch a token</h2>
+        <label>Ticker</label>
+        <input id="ticker" maxlength="8" placeholder="MCAT">
+        <label>Name</label>
+        <input id="name" maxlength="32" placeholder="Moon Cat">
+        <label>Token image</label>
+        <div class="image-pick">
+          <button type="button" class="pick-card" id="tokenImagePick">
+            <img id="tokenImagePreview" alt="" hidden>
+            <span id="tokenImageHint">Choose an image</span>
+          </button>
+          <input id="tokenImageFile" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+          <input id="tokenImage" type="hidden">
+          <p class="pick-note" id="tokenImageNote">PNG, JPG, WEBP, or GIF. Up to 2 MB.</p>
+          <button type="button" class="pick-clear" id="tokenImageClear" hidden>Remove image</button>
+        </div>
+        <label>Banner</label>
+        <div class="image-pick">
+          <button type="button" class="pick-card banner" id="tokenBannerPick">
+            <img id="tokenBannerPreview" alt="" hidden>
+            <span id="tokenBannerHint">Choose a banner</span>
+          </button>
+          <input id="tokenBannerFile" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+          <input id="tokenBanner" type="hidden">
+          <p class="pick-note" id="tokenBannerNote">Wide image for the token page. Up to 2 MB.</p>
+          <button type="button" class="pick-clear" id="tokenBannerClear" hidden>Remove banner</button>
+        </div>
+        <label>Website</label>
+        <input id="tokenMeta" maxlength="120" placeholder="https://...">
+        <div class="row">
+          <div><label>Decimals</label><input id="decimals" value="6" readonly></div>
+          <div>
+            <label>Starting supply</label>
+            <select id="supply">
+              <option value="1000000" selected>1M</option>
+              <option value="10000000">10M</option>
+              <option value="1000000000">1B</option>
+              <option value="100000000000">100B</option>
+              <option value="4206980085">4206980085</option>
+            </select>
+          </div>
+        </div>
+        <button type="button" class="action primary" id="launch">Launch token</button>
+      </section>
+      <section class="panel">
+        <h2>Tokens and pools</h2>
+        <div class="scroll">
+          <table>
+            <thead><tr><th>Ticker</th><th>Name</th><th>CA</th><th>Supply</th><th>Pool LMEOW</th><th>Pool token</th></tr></thead>
+            <tbody id="tokenRows"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <div class="uni-stage lp-only">
+      <section class="uni-card">
+        <div class="uni-card-head">
+          <h2>LP</h2>
+        </div>
+        <label>Token</label>
+        <select id="poolToken"></select>
+        <div class="uni-box">
+          <div class="uni-box-top"><span>LMEOW</span><span class="bal-line"><button type="button" class="max-btn" id="lpLmeowMax">Max</button><span id="lpLmeowBal">0</span></span></div>
+          <input id="liqLmeow" value="5" inputmode="decimal">
+        </div>
+        <div class="uni-box">
+          <div class="uni-box-top"><span>Token</span><span class="bal-line"><button type="button" class="max-btn" id="lpTokenMax">Max</button><span id="lpTokenBal">0</span></span></div>
+          <input id="liqToken" value="0.1" inputmode="decimal">
+        </div>
+        <p class="uni-rate" id="lpFee"></p>
+        <button type="button" class="uni-submit" id="addLiq">Add liquidity</button>
+        <label>Remove LP units</label>
+        <div class="bal-line"><button type="button" class="max-btn" id="removeLpMax">Max</button></div>
+        <input id="removeLp" placeholder="LP balance">
+        <button type="button" class="action secondary" id="removeLiq">Remove liquidity</button>
+      </section>
+    </div>
+
+    <div class="uni-stage swap-only">
+      <section class="uni-card">
+        <div class="uni-card-head">
+          <h2>Swap</h2>
+        </div>
+        <div class="uni-box">
+          <div class="uni-box-top"><span>You pay</span><span class="bal-line"><button type="button" class="max-btn" id="swapPct25">25%</button><button type="button" class="max-btn" id="swapPct50">50%</button><button type="button" class="max-btn" id="swapMax">Max</button><span id="swapPayBal">0</span></span></div>
+          <div class="uni-box-row" id="swapPayRow">
+            <input id="swapAmount" value="1" inputmode="decimal" autocomplete="off">
+            <button type="button" class="token-pill" id="swapPayToken">LMEOW</button>
+          </div>
+        </div>
+        <button type="button" class="uni-flip" id="swapFlip" aria-label="Switch swap direction">↓</button>
+        <div class="uni-box">
+          <div class="uni-box-top"><span>You receive</span><span id="swapRecvBal">0</span></div>
+          <div class="uni-box-row" id="swapRecvRow">
+            <input id="swapOut" value="0" readonly>
+            <select id="swapToken" class="token-pill"></select>
+            <button type="button" class="token-pill" id="swapRecvToken" hidden>LMEOW</button>
+          </div>
+        </div>
+        <p class="uni-rate" id="swapRate">Select a token with a pool to see the rate.</p>
+        <p class="uni-rate" id="swapFee"></p>
+        <select id="side" hidden>
+          <option value="0">LMEOW → token</option>
+          <option value="1">token → LMEOW</option>
+        </select>
+        <button type="button" class="uni-submit" id="swap">Connect wallet</button>
+      </section>
+    </div>
+
+    <div class="uni-stage faucet-only">
+      <section class="uni-card">
+        <div class="uni-card-head">
+          <h2>Faucet</h2>
+        </div>
+        <p>Each claim sends 500 test LMEOW to the selected wallet. There is no claim limit.</p>
+        <p>Selected wallet</p>
+        <div class="mono" id="faucetAddress">none</div>
+        <p>Balance</p>
+        <div id="faucetWalletBalance">0 LMEOW</div>
+        <p>Faucet reserve</p>
+        <div id="faucetReserve">—</div>
+        <button type="button" class="uni-submit" id="faucetClaim">Get 500 test LMEOW</button>
+      </section>
+    </div>
+
+    <section class="panel later">
+      <h2>Status</h2>
+      <div id="log">Ready.</div>
+    </section>
+  </div>
+</main>
+<footer>
+  <div class="nav-inner">
+    <a class="brand" href="/"><img src="/skin/icon.png" width="44" height="45" alt=""><img src="/skin/wordmark.svg" alt="LMEOW" width="119" height="22"></a>
+    <p>Local LMEOW test chain. Same look as <a href="https://lmeow.org/">lmeow.org</a> and <a href="https://legendary.fun/">legendary.fun</a>.</p>
+  </div>
+</footer>
+<div class="tx-confirm" id="txConfirm" hidden>
+  <div class="tx-card" role="dialog" aria-modal="true" aria-labelledby="txConfirmTitle">
+    <h2 id="txConfirmTitle">Confirm</h2>
+    <dl id="txConfirmBody"></dl>
+    <div class="tx-actions">
+      <button type="button" class="action secondary" id="txCancel">Cancel</button>
+      <button type="button" class="action primary" id="txOk">Confirm</button>
+    </div>
+  </div>
+</div>
+<script src="/app.js"></script>
+</body>
+</html>

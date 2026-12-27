@@ -35,6 +35,7 @@ import type {
   Checkpoint,
   CheckpointKeyCert,
   Params,
+  Pool,
   Token,
   Tx,
 } from '../core/index.ts';
@@ -99,6 +100,10 @@ export interface NodeChain {
   tokens?(limit?: number): Token[];
   tokenBalance?(addressHash: Bytes, tokenId: Bytes): bigint;
   tokenBalances?(addressHash: Bytes): { token: Token; balance: bigint }[];
+  dexPool?(tokenId: Bytes): Pool | undefined;
+  dexPools?(): Pool[];
+  lpBalance?(addressHash: Bytes, tokenId: Bytes): bigint;
+  lpBalances?(addressHash: Bytes): { tokenId: Bytes; balance: bigint }[];
   addTx(tx: Tx): TxResult;
   tx(id: Bytes): { tx: Tx; height: number | null; confirmations: number } | undefined;
   // True for a waiting or stored transfer. Reads no row, so a damaged one answers true as well.
@@ -432,6 +437,15 @@ function hexId(text: string, what: string): Bytes {
   return fromHex(text);
 }
 
+function poolJson(pool: Pool) {
+  return {
+    tokenId: toHex(pool.tokenId),
+    lmeow: pool.lmeow.toString(),
+    token: pool.token.toString(),
+    lpSupply: pool.lpSupply.toString(),
+  };
+}
+
 function tokenJson(params: Params, token: Token) {
   return {
     id: toHex(token.id),
@@ -443,6 +457,8 @@ function tokenJson(params: Params, token: Token) {
     decimals: token.decimals,
     supply: token.supply.toString(),
     createdHeight: token.createdHeight,
+    metadata: Buffer.from(token.metadata ?? new Uint8Array(0)).toString('utf8'),
+    metadataHex: toHex(token.metadata ?? new Uint8Array(0)),
   };
 }
 
@@ -625,6 +641,7 @@ export function startApi(opts: ApiOptions): Promise<ApiServer> {
       // The height from which merged mining and the difficulty guard apply, or null when it is not set.
       auxSwitchHeight: params.auxSwitchHeight,
       tokenSwitchHeight: params.tokenSwitchHeight,
+      metadataSwitchHeight: params.metadataSwitchHeight,
       // The id of this chain's first block. Every signed transaction names it.
       genesisId: toHex(genesisId(params)),
       tipId: toHex(t.id),
@@ -770,6 +787,27 @@ export function startApi(opts: ApiOptions): Promise<ApiServer> {
           settled: found.height !== null && found.confirmations > 0 && settled(chain, found.height),
           settledBy: found.height !== null && found.confirmations > 0 ? settledBy(chain, found.height, true) : null,
           mempool: found.height === null,
+        });
+      }
+
+      if (path === '/pools') {
+        const rows = chain.dexPools?.() ?? [];
+        return send(res, 200, { pools: rows.map(poolJson) });
+      }
+
+      if (parts[0] === 'pool' && parts.length === 2) {
+        if (!/^[0-9a-fA-F]{64}$/.test(parts[1])) throw new HttpError(400, 'bad-id', 'pool id must be 64 hex digits');
+        const pool = chain.dexPool?.(fromHex(parts[1]));
+        if (!pool) throw new HttpError(404, 'not-found', `no pool ${parts[1]}`);
+        return send(res, 200, poolJson(pool));
+      }
+
+      if (parts[0] === 'account' && parts[2] === 'lp' && parts.length === 3) {
+        const hash = addressParam(params, parts[1]);
+        const rows = chain.lpBalances?.(hash) ?? [];
+        return send(res, 200, {
+          address: encodeAddress(params, hash),
+          lp: rows.map((r) => ({ tokenId: toHex(r.tokenId), balance: r.balance.toString() })),
         });
       }
 

@@ -136,6 +136,38 @@ test('token bytes round trip and keep the same id', () => {
   assert.equal(toHex(txId(again)), toHex(txId(create)));
 });
 
+test('a type 11 launch stores metadata on the token', () => {
+  const s = freshState();
+  const metadata = utf8('{"image":"ipfs://bafyimage","banner":"ipfs://bafybanner"}');
+  const draft = signTokenCreate(params, alice, {
+    nonce: 0, ticker: utf8('META'), name: utf8('Meta Cat'), decimals: 6, supply: 1_000_000n, fee: 0n, metadata,
+  });
+  const create = signTokenCreate(params, alice, {
+    nonce: 0, ticker: utf8('META'), name: utf8('Meta Cat'), decimals: 6, supply: 1_000_000n, fee: minFeeForTx(params, draft), metadata,
+  });
+  assert.equal(create.type, 11);
+  const again = parseTx(serializeTx(create));
+  assert.equal(again.type, 11);
+  if (again.type !== 11) return;
+  assert.equal(Buffer.from(again.metadata).toString('utf8'), Buffer.from(metadata).toString('utf8'));
+  const id = tokenIdOf(alice.address, 0, utf8('META'));
+  s.commit(applyBlock(params, block(1, [create]), s));
+  assert.equal(Buffer.from(s.getToken(id)?.metadata ?? []).toString('utf8'), Buffer.from(metadata).toString('utf8'));
+});
+
+test('a type 11 launch is refused before the metadata switch height', () => {
+  const closed = { ...params, metadataSwitchHeight: 10 };
+  const s = freshState();
+  const metadata = utf8('{"uri":"ipfs://bafymeta"}');
+  const draft = signTokenCreate(params, alice, {
+    nonce: 0, ticker: utf8('META'), name: utf8('Meta Cat'), decimals: 6, supply: 1_000_000n, fee: 0n, metadata,
+  });
+  const create = signTokenCreate(params, alice, {
+    nonce: 0, ticker: utf8('META'), name: utf8('Meta Cat'), decimals: 6, supply: 1_000_000n, fee: minFeeForTx(params, draft), metadata,
+  });
+  rejects('metadata-closed', () => applyBlock(closed, block(1, [create]), s));
+});
+
 test('a second launch of the same ticker is refused', () => {
   const s = freshState();
   s.commit(applyBlock(params, block(1, [launch(0, 'MCAT')]), s));

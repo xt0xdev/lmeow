@@ -49,6 +49,23 @@ export function checkDecimals(params: Params, decimals: number): void {
   }
 }
 
+export function checkMetadata(params: Params, metadata: Bytes): void {
+  if (!(metadata instanceof Uint8Array) || metadata.length > params.maxTokenMetadataBytes) {
+    fail('bad-token-metadata', `metadata must be 0 to ${params.maxTokenMetadataBytes} bytes`);
+  }
+  if (metadata.length === 0) return;
+  let text = '';
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(metadata);
+  } catch {
+    fail('bad-token-metadata', 'metadata must be UTF-8 text');
+  }
+  for (const b of metadata) {
+    if (b < 0x20 || b === 0x7f) fail('bad-token-metadata', 'metadata must not contain control bytes');
+  }
+  if (text.trim() === '') fail('bad-token-metadata', 'metadata must not be blank');
+}
+
 export function tokenFromCreate(
   issuer: Bytes,
   nonce: number,
@@ -57,6 +74,7 @@ export function tokenFromCreate(
   decimals: number,
   supply: bigint,
   height: number,
+  metadata: Bytes = new Uint8Array(0),
 ): Token {
   return {
     id: tokenIdOf(issuer, nonce, ticker),
@@ -66,5 +84,6 @@ export function tokenFromCreate(
     decimals,
     supply,
     createdHeight: height,
+    metadata,
   };
 }

@@ -592,10 +592,10 @@ export function chainRefused(): Stream {
     b[176] = 2;
     return s.expectRefuse('tx version 2', 'bad-tx-version', null, { bytes: b });
   });
-  run('transaction type 7', 'bad-tx-type', () => {
+  run('transaction type 11', 'bad-tx-type', () => {
     const b = bytesOf(s.block([okTx()]));
-    b[177] = 7;
-    return s.expectRefuse('tx type 7', 'bad-tx-type', null, { bytes: b });
+    b[177] = 11;
+    return s.expectRefuse('tx type 11', 'bad-tx-type', null, { bytes: b });
   });
 
   // Header codes.

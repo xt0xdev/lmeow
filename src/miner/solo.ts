@@ -11,6 +11,7 @@ export interface SoloOptions {
   log: (line: string) => void;
   pollMs?: number;
   refreshMs?: number;
+  paceMs?: number;
   now?: () => number;
 }
 
@@ -94,6 +95,8 @@ export class SoloMiner {
     this.polling = true;
     clearTimeout(this.timer);
     try {
+      await this.waitForPace();
+      if (this.stopped) return;
       const url = `${this.opts.nodeUrl}/mining/template?miner=${encodeURIComponent(this.opts.address)}&extra=${this.extraHex}`;
       const t = await this.request<TemplateJson>(url);
       if (this.nodeDown) this.opts.log('node is back');
@@ -112,6 +115,25 @@ export class SoloMiner {
     } else {
       this.timer = setTimeout(() => void this.poll(), this.opts.pollMs ?? 2000);
     }
+  }
+
+  private async waitForPace(): Promise<void> {
+    const paceMs = this.opts.paceMs ?? 0;
+    if (paceMs <= 0) return;
+    this.opts.engine.pause();
+    const status = await this.request<{ height: number }>(`${this.opts.nodeUrl}/status`);
+    const block = await this.request<{ timestamp: number }>(`${this.opts.nodeUrl}/block/${status.height}`);
+    const now = this.opts.now ?? Date.now;
+    const wait = block.timestamp * 1000 + paceMs - now();
+    if (wait <= 0) return;
+    this.opts.log(`waiting ${Math.ceil(wait / 1000)}s before the next block`);
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, wait);
+      this.aborter.signal.addEventListener('abort', () => {
+        clearTimeout(timer);
+        resolve();
+      }, { once: true });
+    });
   }
 
   private useTemplate(t: TemplateJson): void {

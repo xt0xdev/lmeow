@@ -21,6 +21,9 @@
     "bridge": "node src/auxrpc/main.ts",
     "explorer": "node src/monitor/main.ts",
     "localnet": "node scripts/localnet/start.ts",
+    "launchpad": "node src/launchpad/main.ts",
+    "build-webwallet": "node scripts/webwallet/build.ts",
+    "testnet": "node scripts/testnet/start.ts",
     "pack-wallet": "node scripts/pack/pack.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "node --test --test-concurrency=1 \"src/**/*.test.ts\" \"scripts/**/*.test.ts\""

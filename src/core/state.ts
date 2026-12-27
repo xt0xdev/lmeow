@@ -1,10 +1,14 @@
-import type { Account, Block, Bytes, StateDelta, StateReader, Token, Tx } from './types.ts';
+import type { Account, Block, Bytes, Pool, StateDelta, StateReader, Token, Tx } from './types.ts';
 import type { Params } from './params.ts';
-import { BACKUP_PUBKEY_BYTES, BURN_ID_BYTES, HASH_BYTES, PUBKEY_BYTES, backupEraAt, tokenEraAt } from './params.ts';
+import { BACKUP_PUBKEY_BYTES, BURN_ID_BYTES, HASH_BYTES, PUBKEY_BYTES, backupEraAt, metadataEraAt, tokenEraAt } from './params.ts';
 import { equal, toHex } from './bytes.ts';
 import {
   isBackupTx,
+  isDexTx,
+  isPoolLiquidity,
   isRelease,
+  isRemoveLiquidity,
+  isSwap,
   isTokenCreate,
   isTokenTransfer,
   isTokenTx,
@@ -17,7 +21,8 @@ import {
   txSignatureBytes,
   verifyTxSignature,
 } from './tx.ts';
-import { checkDecimals, checkTicker, checkTokenName, tokenBalanceKey, tokenFromCreate, tokenIdOf } from './tokens.ts';
+import { checkDecimals, checkMetadata, checkTicker, checkTokenName, tokenBalanceKey, tokenFromCreate, tokenIdOf } from './tokens.ts';
+import { poolAfterAdd, poolAfterRemove, poolAfterSwap, quoteAdd, quoteRemove, quoteSwap } from './dex.ts';
 import { ConsensusError } from './errors.ts';
 import { founderKeys } from './genesis.ts';
 import { blockSubsidy } from './reward.ts';
@@ -42,13 +47,21 @@ function readTokenBalance(state: StateReader, address: Bytes, tokenId: Bytes): b
   return state.getTokenBalance?.(address, tokenId) ?? 0n;
 }
 
+function readPool(state: StateReader, tokenId: Bytes): Pool | undefined {
+  return state.getPool?.(tokenId);
+}
+
+function readLpBalance(state: StateReader, address: Bytes, tokenId: Bytes): bigint {
+  return state.getLpBalance?.(address, tokenId) ?? 0n;
+}
+
 // Every rule that reads only the transaction's own bytes, except the signature.
 // It does not depend on the height.
 function checkTxShape(params: Params, tx: Tx): void {
   if (tx.version !== 1) fail('bad-tx-version', `transaction version must be 1, got ${tx.version}`);
   if (tx.type === 2 || tx.type === 7) {
     if (tx.from.length !== HASH_BYTES) fail('bad-tx-size', `from must be ${HASH_BYTES} bytes`);
-  } else if (tx.type === 0 || tx.type === 1 || tx.type === 5 || tx.type === 6) {
+  } else if (tx.type === 0 || tx.type === 1 || tx.type === 5 || tx.type === 6 || tx.type === 8 || tx.type === 9 || tx.type === 10 || tx.type === 11) {
     if (tx.fromPubKey.length !== PUBKEY_BYTES) fail('bad-tx-size', `fromPubKey must be ${PUBKEY_BYTES} bytes`);
     if (tx.fromBackupHash.length !== HASH_BYTES) fail('bad-tx-size', `fromBackupHash must be ${HASH_BYTES} bytes`);
   } else if (tx.type === 3 || tx.type === 4) {
@@ -85,12 +98,33 @@ function checkTxShape(params: Params, tx: Tx): void {
     checkTicker(params, tx.ticker);
     checkTokenName(params, tx.name);
     checkDecimals(params, tx.decimals);
+    checkMetadata(params, tx.metadata);
+    if (tx.type === 5 && tx.metadata.length !== 0) fail('bad-token-metadata', 'a type 5 launch has no metadata field');
     return;
   }
 
   if (isTokenTransfer(tx)) {
     if (tx.tokenId.length !== HASH_BYTES) fail('bad-tx-size', `tokenId must be ${HASH_BYTES} bytes`);
     if (tx.memo.length > params.maxMemoBytes) fail('memo-too-long', `memo is ${tx.memo.length} bytes, limit ${params.maxMemoBytes}`);
+    return;
+  }
+
+  if (isDexTx(tx)) {
+    if (!equal(tx.to, txSender(tx))) fail('bad-dex', 'a DEX transaction pays the sender');
+    if (tx.tokenId.length !== HASH_BYTES) fail('bad-tx-size', `tokenId must be ${HASH_BYTES} bytes`);
+    if (isPoolLiquidity(tx)) {
+      if (tx.tokenAmount <= 0n) fail('zero-amount', 'tokenAmount must be above zero');
+      if (tx.tokenAmount > MAX_U64) fail('amount-overflow', 'tokenAmount does not fit in u64');
+      if (tx.minLp < 0n || tx.minLp > MAX_U64) fail('bad-tx-field', 'minLp must be a u64');
+      return;
+    }
+    if (isSwap(tx)) {
+      if (tx.side !== 0 && tx.side !== 1) fail('bad-tx-field', 'side must be 0 or 1');
+      if (tx.minOut < 0n || tx.minOut > MAX_U64) fail('bad-tx-field', 'minOut must be a u64');
+      return;
+    }
+    if (tx.minLmeow < 0n || tx.minLmeow > MAX_U64) fail('bad-tx-field', 'minLmeow must be a u64');
+    if (tx.minToken < 0n || tx.minToken > MAX_U64) fail('bad-tx-field', 'minToken must be a u64');
     return;
   }
 
@@ -106,8 +140,11 @@ export function checkTxEra(params: Params, tx: Tx, height: number): void {
   if (isBackupTx(tx) !== backupEra) {
     fail('wrong-era', `a type ${tx.type} transaction is not allowed at height ${height}, which is in the ${backupEra ? 'backup' : 'everyday'} era`);
   }
-  if (isTokenTx(tx) && !tokenEraAt(params, height)) {
+  if ((isTokenTx(tx) || isDexTx(tx)) && !tokenEraAt(params, height)) {
     fail('tokens-closed', `token transactions are not allowed at height ${height}`);
+  }
+  if (tx.type === 11 && !metadataEraAt(params, height)) {
+    fail('metadata-closed', `token metadata launches are not allowed at height ${height}`);
   }
 }
 
@@ -127,6 +164,8 @@ class Overlay {
   readonly tokens = new Map<string, Token>();
   readonly tokenBalances = new Map<string, bigint>();
   readonly tickers = new Map<string, string>();
+  readonly pools = new Map<string, Pool | undefined>();
+  readonly lpBalances = new Map<string, bigint>();
 
   constructor(base: StateReader) {
     this.base = base;
@@ -170,6 +209,24 @@ class Overlay {
   setTokenBalance(address: Bytes, tokenId: Bytes, balance: bigint): void {
     this.tokenBalances.set(tokenBalanceKey(toHex(address), toHex(tokenId)), balance);
   }
+
+  pool(tokenId: Bytes): Pool | undefined {
+    const key = toHex(tokenId);
+    return this.pools.has(key) ? this.pools.get(key) : readPool(this.base, tokenId);
+  }
+
+  setPool(tokenId: Bytes, pool: Pool | undefined): void {
+    this.pools.set(toHex(tokenId), pool);
+  }
+
+  lpBalance(address: Bytes, tokenId: Bytes): bigint {
+    const key = tokenBalanceKey(toHex(address), toHex(tokenId));
+    return this.lpBalances.get(key) ?? readLpBalance(this.base, address, tokenId);
+  }
+
+  setLpBalance(address: Bytes, tokenId: Bytes, balance: bigint): void {
+    this.lpBalances.set(tokenBalanceKey(toHex(address), toHex(tokenId)), balance);
+  }
 }
 
 // With sigLast unset this checks a type 2 signature where block validation
@@ -206,7 +263,7 @@ function applyTx(params: Params, tx: Tx, view: Overlay, height: number, sigLast?
     if (view.tokenByTicker(tx.ticker)) fail('ticker-taken', 'that ticker is already launched');
     const id = tokenIdOf(from, tx.nonce, tx.ticker);
     if (view.token(id)) fail('token-exists', 'that token id already exists');
-    const token = tokenFromCreate(from, tx.nonce, tx.ticker, tx.name, tx.decimals, tx.amount, height);
+    const token = tokenFromCreate(from, tx.nonce, tx.ticker, tx.name, tx.decimals, tx.amount, height, tx.metadata);
     view.tokens.set(toHex(id), token);
     view.tickers.set(toHex(tx.ticker), toHex(id));
     view.setTokenBalance(from, id, tx.amount);
@@ -216,6 +273,8 @@ function applyTx(params: Params, tx: Tx, view: Overlay, height: number, sigLast?
     if (have < tx.amount) fail('insufficient-token', `token balance ${have} does not cover ${tx.amount}`);
     view.setTokenBalance(from, tx.tokenId, have - tx.amount);
     view.setTokenBalance(tx.to, tx.tokenId, view.tokenBalance(tx.to, tx.tokenId) + tx.amount);
+  } else if (isDexTx(tx)) {
+    applyDex(tx, view, from);
   } else {
     const credit = lmeowCredit(tx);
     const recipient = view.get(tx.to);
@@ -223,9 +282,61 @@ function applyTx(params: Params, tx: Tx, view: Overlay, height: number, sigLast?
   }
 
   if (isRelease(tx)) view.burns.add(toHex(tx.burnId));
-  // The first applied type 0, 5 or 6 of an address stores its everyday key. From then on the address can send type 2 or 7.
+  // The first applied type 0, 5, 6, 8, 9 or 10 of an address stores its everyday key. From then on the address can send type 2 or 7.
   if (storesEverydayKey(tx) && tx.type !== 7 && 'fromPubKey' in tx && !view.pubKey(from)) view.keys.set(toHex(from), tx.fromPubKey);
   return fee;
+}
+
+function creditSender(view: Overlay, from: Bytes, amount: bigint): void {
+  if (amount === 0n) return;
+  const sender = view.get(from);
+  const next = sender.balance + amount;
+  if (next > MAX_U64) fail('amount-overflow', 'balance does not fit in u64');
+  view.set(from, { balance: next, nonce: sender.nonce });
+}
+
+function applyDex(tx: Tx, view: Overlay, from: Bytes): void {
+  if (!isDexTx(tx)) return;
+  if (!view.token(tx.tokenId)) fail('unknown-token', `no token ${toHex(tx.tokenId)}`);
+  if (isPoolLiquidity(tx)) {
+    const pool = view.pool(tx.tokenId);
+    const add = quoteAdd(pool, tx.amount, tx.tokenAmount);
+    if (add.lp < tx.minLp) fail('slippage', `LP ${add.lp} is below minLp ${tx.minLp}`);
+    const have = view.tokenBalance(from, tx.tokenId);
+    if (have < add.token) fail('insufficient-token', `token balance ${have} does not cover ${add.token}`);
+    view.setTokenBalance(from, tx.tokenId, have - add.token);
+    creditSender(view, from, tx.amount - add.lmeow);
+    view.setPool(tx.tokenId, poolAfterAdd(tx.tokenId, pool, add));
+    view.setLpBalance(from, tx.tokenId, view.lpBalance(from, tx.tokenId) + add.lp);
+    return;
+  }
+  const pool = view.pool(tx.tokenId);
+  if (!pool) fail('empty-pool', `no pool for token ${toHex(tx.tokenId)}`);
+  if (isSwap(tx)) {
+    if (tx.side === 0) {
+      const out = quoteSwap(tx.amount, pool.lmeow, pool.token);
+      if (out < tx.minOut) fail('slippage', `swap out ${out} is below minOut ${tx.minOut}`);
+      view.setTokenBalance(from, tx.tokenId, view.tokenBalance(from, tx.tokenId) + out);
+      view.setPool(tx.tokenId, poolAfterSwap(pool, 0, tx.amount, out));
+      return;
+    }
+    const have = view.tokenBalance(from, tx.tokenId);
+    if (have < tx.amount) fail('insufficient-token', `token balance ${have} does not cover ${tx.amount}`);
+    const out = quoteSwap(tx.amount, pool.token, pool.lmeow);
+    if (out < tx.minOut) fail('slippage', `swap out ${out} is below minOut ${tx.minOut}`);
+    view.setTokenBalance(from, tx.tokenId, have - tx.amount);
+    creditSender(view, from, out);
+    view.setPool(tx.tokenId, poolAfterSwap(pool, 1, tx.amount, out));
+    return;
+  }
+  const haveLp = view.lpBalance(from, tx.tokenId);
+  if (haveLp < tx.amount) fail('insufficient-lp', `LP balance ${haveLp} does not cover ${tx.amount}`);
+  const out = quoteRemove(pool, tx.amount);
+  if (out.lmeow < tx.minLmeow || out.token < tx.minToken) fail('slippage', 'remove amounts are below the minimums');
+  view.setLpBalance(from, tx.tokenId, haveLp - tx.amount);
+  view.setTokenBalance(from, tx.tokenId, view.tokenBalance(from, tx.tokenId) + out.token);
+  creditSender(view, from, out.lmeow);
+  view.setPool(tx.tokenId, poolAfterRemove(pool, tx.amount, out));
 }
 
 export function applyBlock(params: Params, block: Block, state: StateReader): StateDelta {
@@ -263,6 +374,8 @@ export function applyBlock(params: Params, block: Block, state: StateReader): St
     keys: view.keys,
     tokens: view.tokens,
     tokenBalances: view.tokenBalances,
+    pools: view.pools,
+    lpBalances: view.lpBalances,
     subsidy,
     fees,
     released,

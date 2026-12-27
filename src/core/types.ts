@@ -88,7 +88,7 @@ export interface BackupReleaseTx {
 // The whole supply is minted to the issuer. `to` is the issuer. `amount` is the supply.
 export interface TokenCreateTx {
   version: 1;
-  type: 5;
+  type: 5 | 11;
   nonce: number;
   fromPubKey: Bytes;
   fromBackupHash: Bytes;
@@ -98,6 +98,8 @@ export interface TokenCreateTx {
   ticker: Bytes;
   name: Bytes;
   decimals: number;
+  // Empty on a type 5 launch. Type 11 stores this on the token.
+  metadata: Bytes;
   signature: Bytes;
 }
 
@@ -130,6 +132,55 @@ export interface KnownKeyTokenTransferTx {
   signature: Bytes;
 }
 
+// Type 8: add liquidity to the LMEOW/token pool. Creates the pool when it is missing.
+// `to` is the sender. `amount` is the LMEOW offered. Unused LMEOW and tokens come back.
+export interface PoolLiquidityTx {
+  version: 1;
+  type: 8;
+  nonce: number;
+  fromPubKey: Bytes;
+  fromBackupHash: Bytes;
+  to: Bytes;
+  amount: bigint;
+  fee: bigint;
+  tokenId: Bytes;
+  tokenAmount: bigint;
+  minLp: bigint;
+  signature: Bytes;
+}
+
+// Type 9: swap against the pool. side 0 spends LMEOW, side 1 spends the token.
+export interface SwapTx {
+  version: 1;
+  type: 9;
+  nonce: number;
+  fromPubKey: Bytes;
+  fromBackupHash: Bytes;
+  to: Bytes;
+  amount: bigint;
+  fee: bigint;
+  tokenId: Bytes;
+  side: number;
+  minOut: bigint;
+  signature: Bytes;
+}
+
+// Type 10: burn LP and take LMEOW and tokens back.
+export interface RemoveLiquidityTx {
+  version: 1;
+  type: 10;
+  nonce: number;
+  fromPubKey: Bytes;
+  fromBackupHash: Bytes;
+  to: Bytes;
+  amount: bigint;
+  fee: bigint;
+  tokenId: Bytes;
+  minLmeow: bigint;
+  minToken: bigint;
+  signature: Bytes;
+}
+
 export type Tx =
   | TransferTx
   | ReserveReleaseTx
@@ -138,7 +189,17 @@ export type Tx =
   | BackupReleaseTx
   | TokenCreateTx
   | TokenTransferTx
-  | KnownKeyTokenTransferTx;
+  | KnownKeyTokenTransferTx
+  | PoolLiquidityTx
+  | SwapTx
+  | RemoveLiquidityTx;
+
+export interface Pool {
+  tokenId: Bytes;
+  lmeow: bigint;
+  token: bigint;
+  lpSupply: bigint;
+}
 
 export interface Token {
   id: Bytes;
@@ -148,6 +209,7 @@ export interface Token {
   decimals: number;
   supply: bigint;
   createdHeight: number;
+  metadata: Bytes;
 }
 
 export interface BlockHeader {
@@ -199,6 +261,8 @@ export interface StateReader {
   getToken?(tokenId: Bytes): Token | undefined;
   getTokenByTicker?(ticker: Bytes): Token | undefined;
   getTokenBalance?(addressHash: Bytes, tokenId: Bytes): bigint;
+  getPool?(tokenId: Bytes): Pool | undefined;
+  getLpBalance?(addressHash: Bytes, tokenId: Bytes): bigint;
 }
 
 // Everything a block changes. Keys are lowercase hex.
@@ -210,6 +274,9 @@ export interface StateDelta {
   tokens: Map<string, Token>;
   // `${addressHex}:${tokenIdHex}` to the balance after this block.
   tokenBalances: Map<string, bigint>;
+  // Pool after this block. undefined means the pool was emptied and removed.
+  pools: Map<string, Pool | undefined>;
+  lpBalances: Map<string, bigint>;
   subsidy: bigint;
   fees: bigint;
   released: bigint;

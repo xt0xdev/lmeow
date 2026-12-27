@@ -3,10 +3,20 @@ import {
   checkTxAgainstState,
   checkTxEra,
   equal,
+  isDexTx,
+  isPoolLiquidity,
   isRelease,
+  isRemoveLiquidity,
+  isSwap,
   isTokenCreate,
   isTokenTransfer,
   lmeowDebit,
+  poolAfterAdd,
+  poolAfterRemove,
+  poolAfterSwap,
+  quoteAdd,
+  quoteRemove,
+  quoteSwap,
   minFeeForTx,
   needsStoredKey,
   storesEverydayKey,
@@ -18,7 +28,7 @@ import {
   txSender,
   txSize,
 } from '../core/index.ts';
-import type { Account, Bytes, Params, StateReader, Token, Tx } from '../core/index.ts';
+import type { Account, Bytes, Params, Pool, StateReader, Token, Tx } from '../core/index.ts';
 
 export const MEMPOOL_MAX_TXS = 5000;
 // A byte limit beside the count limit. A type 3 is 16,366 bytes, about five
@@ -205,7 +215,7 @@ export class Mempool {
       getAccount: (addr) => {
         const base = state.getAccount(addr);
         if (toHex(addr) !== entry.senderHex) return base;
-        return this.afterQueue(base, queued);
+        return this.afterQueue(base, queued, state, height);
       },
       hasBurn: (b) => this.burns.has(toHex(b)) || state.hasBurn(b),
       // A type 2 may follow a queued type 0 from the same sender, which will store the key first.
@@ -217,6 +227,8 @@ export class Mempool {
       // A ticker is unique across the whole waiting list, not just this sender.
       getTokenByTicker: (ticker) => queuedTokenByTicker(state, this.allEntries(), ticker, height),
       getTokenBalance: (addr, id) => queuedTokenBalance(state, queued, addr, id, height),
+      getPool: (id) => queuedPool(state, queued, id, height),
+      getLpBalance: (addr, id) => queuedLpBalance(state, queued, addr, id, height),
     };
     try {
       checkTxAgainstState(this.params, tx, view, height);
@@ -286,13 +298,30 @@ export class Mempool {
           if (!queuedToken(state, kept, e.tx.tokenId, height)) break;
           if (queuedTokenBalance(state, kept, e.sender, e.tx.tokenId, height) < e.tx.amount) break;
         }
+        if (isDexTx(e.tx)) {
+          if (!queuedToken(state, kept, e.tx.tokenId, height)) break;
+          try {
+            checkTxAgainstState(this.params, e.tx, {
+              getAccount: () => ({ balance, nonce }),
+              hasBurn: (b) => state.hasBurn(b),
+              getPubKey: () => (keyKnown ? new Uint8Array(1) : undefined),
+              getToken: (id) => queuedToken(state, kept, id, height),
+              getTokenByTicker: (ticker) => queuedTokenByTicker(state, kept, ticker, height),
+              getTokenBalance: (addr, id) => queuedTokenBalance(state, kept, addr, id, height),
+              getPool: (id) => queuedPool(state, kept, id, height),
+              getLpBalance: (addr, id) => queuedLpBalance(state, kept, addr, id, height),
+            }, height, () => true);
+          } catch {
+            break;
+          }
+        }
         if (!this.hasRoom(e)) break;
         this.insert(e);
         kept.push(e);
         if (isTokenCreate(e.tx)) takenTickers.add(Buffer.from(e.tx.ticker).toString('utf8'));
         if (storesEverydayKey(e.tx)) keyKnown = true;
         nonce++;
-        balance -= cost;
+        balance = queuedLmeow(acct.balance, kept, state, height);
       }
     }
   }
@@ -354,11 +383,9 @@ export class Mempool {
     return [...this.byId.values()];
   }
 
-  private afterQueue(base: Account | undefined, queued: Entry[]): Account {
+  private afterQueue(base: Account | undefined, queued: Entry[], state: StateReader, height: number): Account {
     const acct = base ?? { balance: 0n, nonce: 0 };
-    let spend = 0n;
-    for (const e of queued) spend += lmeowDebit(e.tx);
-    return { balance: acct.balance - spend, nonce: acct.nonce + queued.length };
+    return { balance: queuedLmeow(acct.balance, queued, state, height), nonce: acct.nonce + queued.length };
   }
 
   private insert(e: Entry): void {
@@ -427,7 +454,7 @@ function queuedToken(state: StateReader, queued: Entry[], id: Bytes, height: num
   if (stored) return stored;
   for (const e of queued) {
     if (!isTokenCreate(e.tx)) continue;
-    const created = tokenFromCreate(txSender(e.tx), e.tx.nonce, e.tx.ticker, e.tx.name, e.tx.decimals, e.tx.amount, height);
+    const created = tokenFromCreate(txSender(e.tx), e.tx.nonce, e.tx.ticker, e.tx.name, e.tx.decimals, e.tx.amount, height, e.tx.metadata);
     if (equal(created.id, id)) return created;
   }
   return undefined;
@@ -438,7 +465,7 @@ function queuedTokenByTicker(state: StateReader, queued: Entry[], ticker: Bytes,
   if (stored) return stored;
   for (const e of queued) {
     if (isTokenCreate(e.tx) && equal(e.tx.ticker, ticker)) {
-      return tokenFromCreate(txSender(e.tx), e.tx.nonce, e.tx.ticker, e.tx.name, e.tx.decimals, e.tx.amount, height);
+      return tokenFromCreate(txSender(e.tx), e.tx.nonce, e.tx.ticker, e.tx.name, e.tx.decimals, e.tx.amount, height, e.tx.metadata);
     }
   }
   return undefined;
@@ -447,6 +474,7 @@ function queuedTokenByTicker(state: StateReader, queued: Entry[], ticker: Bytes,
 function queuedTokenBalance(state: StateReader, queued: Entry[], addr: Bytes, id: Bytes, height: number): bigint {
   let bal = state.getTokenBalance?.(addr, id) ?? 0n;
   const who = toHex(addr);
+  let pool = state.getPool?.(id);
   for (const e of queued) {
     if (isTokenCreate(e.tx)) {
       const created = tokenIdOf(txSender(e.tx), e.tx.nonce, e.tx.ticker);
@@ -454,8 +482,99 @@ function queuedTokenBalance(state: StateReader, queued: Entry[], addr: Bytes, id
     } else if (isTokenTransfer(e.tx) && equal(e.tx.tokenId, id)) {
       if (toHex(txSender(e.tx)) === who) bal -= e.tx.amount;
       if (toHex(e.tx.to) === who) bal += e.tx.amount;
+    } else if (isDexTx(e.tx) && equal(e.tx.tokenId, id) && toHex(txSender(e.tx)) === who) {
+      const moved = applyQueuedDex(e.tx, pool, bal, 0n);
+      bal = moved.tokenBal;
+      pool = moved.pool;
     }
   }
   void height;
   return bal;
+}
+
+function queuedPool(state: StateReader, queued: Entry[], id: Bytes, height: number): Pool | undefined {
+  let pool = state.getPool?.(id);
+  let tokenBal = 0n;
+  for (const e of queued) {
+    if (!isDexTx(e.tx) || !equal(e.tx.tokenId, id)) continue;
+    const moved = applyQueuedDex(e.tx, pool, tokenBal, 0n);
+    pool = moved.pool;
+  }
+  void height;
+  return pool;
+}
+
+function queuedLpBalance(state: StateReader, queued: Entry[], addr: Bytes, id: Bytes, height: number): bigint {
+  let lp = state.getLpBalance?.(addr, id) ?? 0n;
+  let pool = state.getPool?.(id);
+  const who = toHex(addr);
+  for (const e of queued) {
+    if (!isDexTx(e.tx) || !equal(e.tx.tokenId, id)) continue;
+    if (toHex(txSender(e.tx)) !== who) {
+      const moved = applyQueuedDex(e.tx, pool, 0n, 0n);
+      pool = moved.pool;
+      continue;
+    }
+    const moved = applyQueuedDex(e.tx, pool, 0n, lp);
+    lp = moved.lp;
+    pool = moved.pool;
+  }
+  void height;
+  return lp;
+}
+
+function queuedLmeow(start: bigint, queued: Entry[], state: StateReader, height: number): bigint {
+  let balance = start;
+  const pools = new Map<string, Pool | undefined>();
+  for (const e of queued) {
+    balance -= lmeowDebit(e.tx);
+    if (!isDexTx(e.tx)) continue;
+    const key = toHex(e.tx.tokenId);
+    if (!pools.has(key)) pools.set(key, state.getPool?.(e.tx.tokenId));
+    const moved = applyQueuedDex(e.tx, pools.get(key), 0n, 0n);
+    pools.set(key, moved.pool);
+    balance += moved.lmeowCredit;
+  }
+  void height;
+  return balance;
+}
+
+function applyQueuedDex(
+  tx: Tx,
+  pool: Pool | undefined,
+  tokenBal: bigint,
+  lp: bigint,
+): { pool: Pool | undefined; tokenBal: bigint; lp: bigint; lmeowCredit: bigint } {
+  try {
+    if (isPoolLiquidity(tx)) {
+      const add = quoteAdd(pool, tx.amount, tx.tokenAmount);
+      return {
+        pool: poolAfterAdd(tx.tokenId, pool, add),
+        tokenBal: tokenBal - add.token,
+        lp: lp + add.lp,
+        lmeowCredit: tx.amount - add.lmeow,
+      };
+    }
+    if (!pool) return { pool, tokenBal, lp, lmeowCredit: 0n };
+    if (isSwap(tx)) {
+      if (tx.side === 0) {
+        const out = quoteSwap(tx.amount, pool.lmeow, pool.token);
+        return { pool: poolAfterSwap(pool, 0, tx.amount, out), tokenBal: tokenBal + out, lp, lmeowCredit: 0n };
+      }
+      const out = quoteSwap(tx.amount, pool.token, pool.lmeow);
+      return { pool: poolAfterSwap(pool, 1, tx.amount, out), tokenBal: tokenBal - tx.amount, lp, lmeowCredit: out };
+    }
+    if (isRemoveLiquidity(tx)) {
+      const out = quoteRemove(pool, tx.amount);
+      return {
+        pool: poolAfterRemove(pool, tx.amount, out),
+        tokenBal: tokenBal + out.token,
+        lp: lp - tx.amount,
+        lmeowCredit: out.lmeow,
+      };
+    }
+  } catch {
+    return { pool, tokenBal, lp, lmeowCredit: 0n };
+  }
+  return { pool, tokenBal, lp, lmeowCredit: 0n };
 }

@@ -25,6 +25,7 @@ Options:
   --pool      host:port of a Stratum pool, switches to pool mode
   --worker    name shown by the pool, default the computer name
   --threads   hashing threads, default 1
+  --pace      solo only: wait this many seconds after the tip before mining the next block
   --help      show this text
 
 Ctrl+C stops the miner.
@@ -37,6 +38,7 @@ export interface MinerConfig {
   node?: string;
   pool?: { host: string; port: number };
   worker: string;
+  pace?: number;
 }
 
 export function parseArgs(argv: string[]): MinerConfig | 'help' {
@@ -48,7 +50,7 @@ export function parseArgs(argv: string[]): MinerConfig | 'help' {
     const eq = arg.indexOf('=');
     const name = eq > 0 ? arg.slice(2, eq) : arg.slice(2);
     const value = eq > 0 ? arg.slice(eq + 1) : argv[++i];
-    if (!['network', 'address', 'node', 'pool', 'worker', 'threads'].includes(name)) throw new Error(`unknown option: --${name}`);
+    if (!['network', 'address', 'node', 'pool', 'worker', 'threads', 'pace'].includes(name)) throw new Error(`unknown option: --${name}`);
     if (value === undefined || value.startsWith('--')) throw new Error(`--${name} needs a value`);
     flags.set(name, value);
   }
@@ -73,17 +75,24 @@ export function parseArgs(argv: string[]): MinerConfig | 'help' {
   }
 
   const worker = flags.get('worker') ?? hostname();
+  let pace = 0;
+  const paceText = flags.get('pace');
+  if (paceText !== undefined) {
+    pace = Number(paceText);
+    if (!Number.isInteger(pace) || pace < 0 || pace > 3600) throw new Error('--pace must be a whole number of seconds from 0 to 3600');
+  }
   const poolText = flags.get('pool');
   if (poolText !== undefined) {
     if (flags.has('node')) throw new Error('use --node or --pool, not both');
+    if (pace !== 0) throw new Error('--pace is for solo mining, not a pool');
     const m = /^(.+):(\d{1,5})$/.exec(poolText);
     const port = m ? Number(m[2]) : NaN;
     if (!m || port < 1 || port > 65535) throw new Error('--pool must look like host:port');
-    return { params, address, threads, worker, pool: { host: m[1].replace(/^\[|\]$/g, ''), port } };
+    return { params, address, threads, worker, pool: { host: m[1].replace(/^\[|\]$/g, ''), port }, pace: 0 };
   }
   const node = (flags.get('node') ?? `http://127.0.0.1:${params.rpcPort}`).replace(/\/+$/, '');
   if (!/^https?:\/\//.test(node)) throw new Error('--node must start with http:// or https://');
-  return { params, address, threads, worker, node };
+  return { params, address, threads, worker, node, pace };
 }
 
 export interface RunningMiner {
@@ -106,13 +115,13 @@ export function startMiner(cfg: MinerConfig, log: (line: string) => void, status
     session = pool;
   } else {
     const e = new Engine<SoloWork>({ ...base, onFound: (f) => solo!.onFound(f), onExhausted: (j) => solo!.onExhausted(j) });
-    solo = new SoloMiner({ engine: e, nodeUrl: cfg.node!, address: cfg.address, minerHash: decodeAddress(cfg.params, cfg.address), log });
+    solo = new SoloMiner({ engine: e, nodeUrl: cfg.node!, address: cfg.address, minerHash: decodeAddress(cfg.params, cfg.address), log, paceMs: (cfg.pace ?? 0) * 1000 });
     engine = e;
     session = solo;
   }
   engine.start();
   const where = cfg.pool ? `pool ${cfg.pool.host}:${cfg.pool.port}` : `node ${cfg.node}`;
-  log(`mining on ${cfg.params.name} with ${cfg.threads} thread${cfg.threads === 1 ? '' : 's'}, ${cfg.params.pow} puzzle, ${where}`);
+  log(`mining on ${cfg.params.name} with ${cfg.threads} thread${cfg.threads === 1 ? '' : 's'}, ${cfg.params.pow} puzzle, ${where}${cfg.pace ? `, pace ${cfg.pace}s` : ''}`);
   session.start();
 
   let lastHashes = 0;

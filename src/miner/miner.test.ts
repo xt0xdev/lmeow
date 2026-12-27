@@ -375,6 +375,10 @@ test('argument parsing', () => {
   assert.throws(() => parseArgs(['--network', 'regtest', '--address', addr, '--threads', '0']), /--threads/);
   assert.throws(() => parseArgs(['--network', 'regtest', '--address', addr, '--pool', 'nope']), /host:port/);
   assert.throws(() => parseArgs(['--network', 'regtest']), /--address is required/);
+  const paced = parseArgs(['--network', 'regtest', '--address', addr, '--pace', '60']);
+  assert.ok(paced !== 'help');
+  assert.equal(paced.pace, 60);
+  assert.throws(() => parseArgs(['--network', 'regtest', '--address', addr, '--pace', '-1']), /--pace/);
 });
 
 test('main.ts mines a block against a node from the command line', async () => {

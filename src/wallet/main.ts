@@ -246,9 +246,9 @@ async function cmdHistory(params: Params, client: NodeClient, file: string): Pro
   for (const h of items) {
     const out = h.from === me;
     const where = h.height === null ? 'waiting' : `block ${h.height}`;
-    const tokenMove = h.type === 5 || h.type === 6 || h.type === 7;
+    const tokenMove = h.type === 5 || h.type === 6 || h.type === 7 || h.type === 11;
     const line = tokenMove
-      ? h.type === 5
+      ? h.type === 5 || h.type === 11
         ? `launched a token with supply ${h.amount}, fee ${formatAmount(h.fee)}`
         : out
           ? `sent token amount ${h.amount} to ${h.to}, fee ${formatAmount(h.fee)}`

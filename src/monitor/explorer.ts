@@ -1,4 +1,4 @@
-import { BACKUP_PUBKEY_BYTES, BACKUP_SIG_BYTES, BURN_ID_BYTES, HASH_BYTES, PUBKEY_BYTES, SIG_BYTES, encodeAddress, fromHex, isValidAddress, minFee } from '../core/index.ts';
+import { BACKUP_PUBKEY_BYTES, BACKUP_SIG_BYTES, BURN_ID_BYTES, HASH_BYTES, PUBKEY_BYTES, SIG_BYTES, decodeAddress, encodeAddress, fromHex, isValidAddress, minFee, toHex, tokenIdOf } from '../core/index.ts';
 import type { Params } from '../core/index.ts';
 import { getJson, NotFoundError } from './client.ts';
 import { readAccount, readBlock, readHistory, readTx } from './shapes.ts';
@@ -104,7 +104,7 @@ function blockAt(ctx: ExplorerContext, h: number): Promise<BlockInfo> {
 
 export function searchBox(value = ''): string {
   return `<form class="search" action="/explorer/search" method="get" role="search">
-<label for="q">Look up a block height, block id, transaction id or address</label>
+<label for="q">Look up a block height, block id, transaction id, address, token ticker or CA</label>
 <div><input id="q" name="q" type="search" value="${esc(value)}" autocomplete="off" spellcheck="false"><button type="submit"><svg class="icon" aria-hidden="true"><use href="#search"/></svg><span>Find</span></button></div>
 </form>`;
 }
@@ -113,7 +113,7 @@ function notFound(what: string): PageResult {
   return {
     status: 404,
     title: 'Not found',
-    body: `<h1>Not found</h1><p class="lead">No block, transaction or address matches <code>${esc(what)}</code> on this network.</p>
+    body: `<h1>Not found</h1><p class="lead">No block, transaction, address or token matches <code>${esc(what)}</code> on this network.</p>
 <p>Check that it was copied in full. A transaction sent a moment ago can take a few seconds to reach the node.</p>${searchBox(what)}`,
   };
 }
@@ -195,6 +195,65 @@ function coins(v: unknown): string {
   }
 }
 
+function tokenUnits(units: unknown, decimals: unknown): string {
+  const raw = String(units ?? '0');
+  if (!/^\d+$/.test(raw)) return raw;
+  const d = Number(decimals);
+  if (!Number.isInteger(d) || d <= 0) return raw.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  const padded = raw.padStart(d + 1, '0');
+  const whole = padded.slice(0, -d).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  const frac = padded.slice(-d).replace(/0+$/, '');
+  return frac ? `${whole}.${frac}` : whole;
+}
+
+function metadataRows(raw: unknown): string {
+  const text = String(raw ?? '').trim();
+  if (!text) return '<div><dt>Metadata</dt><dd>none</dd></div>';
+  let parsed: Record<string, unknown> | null = null;
+  try {
+    const value = JSON.parse(text) as unknown;
+    if (value && typeof value === 'object' && !Array.isArray(value)) parsed = value as Record<string, unknown>;
+  } catch {
+    parsed = null;
+  }
+  if (!parsed) return `<div><dt>Metadata</dt><dd>${esc(text)}</dd></div>`;
+  const cidOf = (value: unknown) => {
+    const match = /^ipfs:\/\/(b[a-z2-7]{50,120})$/i.exec(String(value ?? '').trim());
+    return match ? match[1].toLowerCase() : '';
+  };
+  const link = (label: string, value: unknown) => {
+    const href = String(value ?? '').trim();
+    if (!href) return '';
+    const cid = cidOf(href);
+    if (cid && (label === 'Image' || label === 'Banner')) {
+      return `<div><dt>${esc(label)}</dt><dd><img class="token-art" src="/ipfs/${esc(cid)}" alt="${esc(label)}"><div><a href="/ipfs/${esc(cid)}">${esc(href)}</a></div></dd></div>`;
+    }
+    const safe = /^(https:\/\/|ipfs:\/\/)/i.test(href) ? href : '';
+    return safe
+      ? `<div><dt>${esc(label)}</dt><dd><a href="${esc(safe)}" rel="noreferrer">${esc(safe)}</a></dd></div>`
+      : `<div><dt>${esc(label)}</dt><dd>${esc(href)}</dd></div>`;
+  };
+  return `${link('Image', parsed.image)}${link('Banner', parsed.banner)}${link('URI', parsed.uri)}<div><dt>Metadata</dt><dd>${esc(text)}</dd></div>`;
+}
+
+function tokenLink(id: unknown, label?: unknown): string {
+  const hex = String(id ?? '').toLowerCase();
+  if (!HEX64.test(hex)) return esc(String(label ?? id ?? ''));
+  return `<a class="mono" href="/explorer/token/${hex}">${esc(String(label ?? shortId(hex, 8)))}</a>`;
+}
+
+function launchTokenId(ctx: ExplorerContext, tx: Record<string, unknown>): string | null {
+  if (Number(tx.type) !== 5 && Number(tx.type) !== 11) return null;
+  try {
+    const tickerHex = String(tx.ticker ?? '');
+    if (!/^[0-9a-fA-F]+$/.test(tickerHex) || tickerHex.length % 2 !== 0) return null;
+    const issuer = decodeAddress(ctx.params, String(tx.from ?? ''));
+    return toHex(tokenIdOf(issuer, Number(tx.nonce), fromHex(tickerHex.toLowerCase())));
+  } catch {
+    return null;
+  }
+}
+
 // Types 1 and 4 move coins out of the reserve. Types 0, 2 and 3 are transfers.
 function isRelease(tx: Record<string, unknown>): boolean {
   const t = Number(tx.type);
@@ -203,11 +262,25 @@ function isRelease(tx: Record<string, unknown>): boolean {
 
 function isTokenTx(tx: Record<string, unknown>): boolean {
   const t = Number(tx.type);
-  return t === 5 || t === 6 || t === 7;
+  return t === 5 || t === 6 || t === 7 || t === 11;
+}
+
+function isDexTx(tx: Record<string, unknown>): boolean {
+  const t = Number(tx.type);
+  return t === 8 || t === 9 || t === 10;
+}
+
+function groupedUnits(v: unknown): string {
+  const raw = String(v ?? '0');
+  if (!/^\d+$/.test(raw)) return raw;
+  return fmtInt(BigInt(raw));
 }
 
 function amountText(tx: Record<string, unknown>): string {
-  return isTokenTx(tx) ? `${esc(String(tx.amount ?? '0'))} token units` : coins(tx.amount);
+  if (isTokenTx(tx)) return `${esc(groupedUnits(tx.amount))} token units`;
+  if (Number(tx.type) === 9 && Number(tx.side) === 1) return `${esc(groupedUnits(tx.amount))} token units`;
+  if (Number(tx.type) === 10) return `${esc(groupedUnits(tx.amount))} LP`;
+  return coins(tx.amount);
 }
 
 // Byte size of a transaction from its JSON, by the layouts in rattle/RULES_FORMAT.md, F5.
@@ -228,15 +301,23 @@ export function txBytes(tx: Record<string, unknown>): number | null {
       return common + backup + 8 + 4 + memo + BACKUP_SIG_BYTES;
     case 4:
       return common + backup + BURN_ID_BYTES + 8 + BACKUP_SIG_BYTES;
-    case 5: {
+    case 5:
+    case 11: {
       const ticker = typeof tx.ticker === 'string' ? tx.ticker.length / 2 : 0;
       const name = typeof tx.name === 'string' ? tx.name.length / 2 : 0;
-      return common + everyday + 8 + 4 + ticker + 4 + name + 1 + SIG_BYTES;
+      const metadata = Number(tx.type) === 11 && typeof tx.metadata === 'string' ? tx.metadata.length / 2 : 0;
+      return common + everyday + 8 + 4 + ticker + 4 + name + 1 + (Number(tx.type) === 11 ? 4 + metadata : 0) + SIG_BYTES;
     }
     case 6:
       return common + everyday + HASH_BYTES + 8 + 4 + memo + SIG_BYTES;
     case 7:
       return common + HASH_BYTES + HASH_BYTES + 8 + 4 + memo + SIG_BYTES;
+    case 8:
+      return common + everyday + HASH_BYTES + 8 + 8 + 8 + SIG_BYTES;
+    case 9:
+      return common + everyday + HASH_BYTES + 1 + 8 + 8 + SIG_BYTES;
+    case 10:
+      return common + everyday + HASH_BYTES + 8 + 8 + 8 + SIG_BYTES;
     default:
       return null;
   }
@@ -248,9 +329,12 @@ function kindLabel(tx: Record<string, unknown>): string {
   if (t === 4) return 'Backup release';
   if (t === 2) return 'Repeat transfer';
   if (t === 3) return 'Backup transfer';
-  if (t === 5) return 'Token launch';
+  if (t === 5 || t === 11) return 'Token launch';
   if (t === 6) return 'Token transfer';
   if (t === 7) return 'Repeat token transfer';
+  if (t === 8) return 'Pool liquidity';
+  if (t === 9) return 'Swap';
+  if (t === 10) return 'Remove liquidity';
   return 'First transfer';
 }
 
@@ -265,7 +349,7 @@ function kindNote(tx: Record<string, unknown>): string {
   if (t === 3) {
     return 'A transfer of the backup era, signed with the backup key of the sending address. It carries that key and a larger signature.';
   }
-  if (t === 5) {
+  if (t === 5 || t === 11) {
     return 'A token launch. The amount is the token supply, not LMEOW. The fee is paid in LMEOW.';
   }
   if (t === 6 || t === 7) {
@@ -299,6 +383,7 @@ export async function explorerPage(ctx: ExplorerContext, path: string, query: UR
     if (parts.length === 2 && parts[0] === 'block') return await blockPage(ctx, parts[1], paging);
     if (parts.length === 2 && parts[0] === 'tx') return await txPage(ctx, parts[1]);
     if (parts.length === 2 && parts[0] === 'address') return await addressPage(ctx, parts[1], paging);
+    if (parts.length === 2 && parts[0] === 'token') return await tokenPage(ctx, parts[1]);
     return notFound(parts.join('/'));
   } catch (err) {
     if (err instanceof NotFoundError) return notFound(parts[parts.length - 1] ?? '');
@@ -386,13 +471,23 @@ async function search(ctx: ExplorerContext, q: string): Promise<PageResult> {
   if (isValidAddress(ctx.params, q)) return { status: 303, title: '', body: '', redirect: `/explorer/address/${encodeURIComponent(q)}` };
   const hex = q.toLowerCase();
   if (HEX64.test(hex)) {
-    for (const [kind, path] of [['block', `/block/${hex}`], ['tx', `/tx/${hex}`]] as const) {
+    for (const [kind, path] of [['block', `/block/${hex}`], ['tx', `/tx/${hex}`], ['token', `/token/${hex}`]] as const) {
       try {
         await getJson(`${ctx.nodeUrl}${path}`, ctx.timeoutMs);
         return { status: 303, title: '', body: '', redirect: `/explorer/${kind}/${hex}` };
       } catch (err) {
         if (!(err instanceof NotFoundError)) throw err;
       }
+    }
+  }
+  if (/^[A-Za-z0-9]{2,8}$/.test(q)) {
+    try {
+      const token = await getJson(`${ctx.nodeUrl}/token/${encodeURIComponent(q.toUpperCase())}`, ctx.timeoutMs) as { id?: string };
+      if (typeof token.id === 'string' && HEX64.test(token.id)) {
+        return { status: 303, title: '', body: '', redirect: `/explorer/token/${token.id}` };
+      }
+    } catch (err) {
+      if (!(err instanceof NotFoundError)) throw err;
     }
   }
   return notFound(q);
@@ -476,8 +571,8 @@ async function txPage(ctx: ExplorerContext, id: string): Promise<PageResult> {
     : `<div><dt>Fee</dt><dd>${coins(tx.fee)}${size !== null ? `, the policy minimum for this size is ${coins(minFee(ctx.params, size))}` : ''}</dd></div>`;
   return {
     status: 200,
-    title: (release || isTokenTx(tx)) ? kindLabel(tx) : 'Transaction',
-    body: `<h1>${(release || isTokenTx(tx)) ? kindLabel(tx) : 'Transfer'}</h1>
+    title: (release || isTokenTx(tx) || isDexTx(tx)) ? kindLabel(tx) : 'Transaction',
+    body: `<h1>${(release || isTokenTx(tx) || isDexTx(tx)) ? kindLabel(tx) : 'Transfer'}</h1>
 ${releaseNote}
 <dl class="kv">
 <div><dt>Transaction id</dt><dd class="mono">${esc(String(tx.id ?? hex))}</dd></div>
@@ -485,10 +580,70 @@ ${releaseNote}
 <div><dt>${release ? 'From the reserve' : 'From'}</dt><dd>${addrLink(ctx, tx.from)}</dd></div>
 <div><dt>To</dt><dd>${addrLink(ctx, tx.to)}</dd></div>
 <div><dt>Amount</dt><dd>${amountText(tx)}</dd></div>
+${tokenTxRow(ctx, tx)}
 ${release ? `<div><dt>Solana burn id</dt><dd class="mono">${esc(String(tx.burnId ?? ''))}</dd></div><div><dt>Tickets burned</dt><dd>${esc(tickets(String(tx.burnTickets ?? '0')))}</dd></div>` : feeRow}
 ${size !== null ? `<div><dt>Size</dt><dd>${fmtInt(size)} bytes</dd></div>` : ''}
 <div><dt>Nonce</dt><dd>${esc(String(tx.nonce ?? ''))}</dd></div>
 ${memoRow(tx)}
+</dl>`,
+  };
+}
+
+function tokenTxRow(ctx: ExplorerContext, tx: Record<string, unknown>): string {
+  const launched = launchTokenId(ctx, tx);
+  if (launched) return `<div><dt>CA</dt><dd>${tokenLink(launched, launched)}</dd></div>`;
+  const id = String(tx.tokenId ?? '').toLowerCase();
+  if (HEX64.test(id)) return `<div><dt>CA</dt><dd>${tokenLink(id, id)}</dd></div>`;
+  return '';
+}
+
+async function tokenPage(ctx: ExplorerContext, key: string): Promise<PageResult> {
+  const lookup = HEX64.test(key.toLowerCase()) ? key.toLowerCase() : key.toUpperCase();
+  if (!HEX64.test(lookup) && !/^[A-Z0-9]{2,8}$/.test(lookup)) return notFound(key);
+  const token = await node(ctx, `/token/${encodeURIComponent(lookup)}`, (v) => {
+    if (!v || typeof v !== 'object') throw new Error('token is not an object');
+    return v as Record<string, unknown>;
+  });
+  const id = String(token.id ?? '').toLowerCase();
+  if (!HEX64.test(id)) throw new Error('token id is not valid');
+  if (lookup !== id) return { status: 303, title: '', body: '', redirect: `/explorer/token/${id}` };
+  let pool: Record<string, unknown> | null = null;
+  try {
+    pool = await node(ctx, `/pool/${id}`, (v) => {
+      if (!v || typeof v !== 'object') throw new Error('pool is not an object');
+      return v as Record<string, unknown>;
+    });
+  } catch (err) {
+    if (!(err instanceof NotFoundError)) throw err;
+  }
+  const ticker = String(token.ticker ?? '');
+  const name = String(token.name ?? '');
+  const decimals = token.decimals;
+  const created = Number(token.createdHeight);
+  const createdLink = Number.isSafeInteger(created) && created >= 0
+    ? `<a href="/explorer/block/${created}">${fmtInt(created)}</a>`
+    : esc(String(token.createdHeight ?? ''));
+  const poolRows = pool
+    ? `<div><dt>Pool LMEOW</dt><dd>${coins(pool.lmeow)}</dd></div>
+<div><dt>Pool token</dt><dd>${esc(tokenUnits(pool.token, decimals))} ${esc(ticker)}</dd></div>
+<div><dt>LP supply</dt><dd>${esc(groupedUnits(pool.lpSupply))}</dd></div>`
+    : '<div><dt>Pool</dt><dd>No pool yet. Add liquidity on the LP page to open one.</dd></div>';
+  return {
+    status: 200,
+    title: ticker || 'Token',
+    body: `<h1>${esc(ticker || 'Token')}</h1>
+<p class="lead">${esc(name)}</p>
+${searchBox(id)}
+<dl class="kv">
+<div><dt>CA</dt><dd class="mono">${esc(id)} <button type="button" class="copy-ca" data-copy-ca="${esc(id)}" title="Copy CA" aria-label="Copy CA"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="7" width="11" height="13" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M6 16H5.5A1.5 1.5 0 0 1 4 14.5v-10A1.5 1.5 0 0 1 5.5 3h9A1.5 1.5 0 0 1 16 4.5V6" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></button></dd></div>
+<div><dt>Name</dt><dd>${esc(name)}</dd></div>
+<div><dt>Ticker</dt><dd>${esc(ticker)}</dd></div>
+<div><dt>Issuer</dt><dd>${addrLink(ctx, token.issuer)}</dd></div>
+<div><dt>Decimals</dt><dd>${esc(String(decimals ?? ''))}</dd></div>
+<div><dt>Supply</dt><dd>${esc(tokenUnits(token.supply, decimals))} ${esc(ticker)}</dd></div>
+<div><dt>Created</dt><dd>${createdLink}</dd></div>
+${metadataRows(token.metadata)}
+${poolRows}
 </dl>`,
   };
 }

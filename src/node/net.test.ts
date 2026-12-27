@@ -71,10 +71,13 @@ test('every API route returns its documented shape', async () => {
     assert.deepEqual(Object.keys(s.body).sort(), [
       'alarm', 'alarmHeight', 'auxSwitchHeight', 'backupSwitchHeight', 'chainWork', 'difficulty', 'genesisId', 'hashrateEstimate', 'height',
       'lastCheckpoint', 'lowestBlock', 'mempoolSize', 'minFeePerByte', 'network', 'peers', 'pruned', 'supply', 'syncing', 'tipId',
+      'metadataSwitchHeight', 'tokenSwitchHeight',
     ]);
     assert.equal(s.body.network, 'regtest');
     assert.equal(s.body.backupSwitchHeight, null);
     assert.equal(s.body.auxSwitchHeight, null);
+    assert.equal(s.body.tokenSwitchHeight, 1);
+    assert.equal(s.body.metadataSwitchHeight, 1);
     assert.equal(s.body.genesisId, toHex(genesisId(params)));
     assert.equal(s.body.genesisId, toHex(blockId(chain.blockAt(0)!.header)));
     assert.equal(s.body.height, 3);
