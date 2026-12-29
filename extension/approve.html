@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LMEOW wallet</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body class="approve">
+  <header>
+    <img src="icon.png" width="28" height="28" alt="">
+    <strong>LMEOW Wallet</strong>
+  </header>
+  <h1 id="title">Confirm</h1>
+  <p class="note" id="origin"></p>
+  <dl id="rows"></dl>
+  <div id="unlockBox" hidden>
+    <label>Password</label>
+    <input id="password" type="password" autocomplete="current-password">
+  </div>
+  <p class="error" id="error" hidden></p>
+  <div class="row">
+    <button type="button" class="secondary" id="reject">Reject</button>
+    <button type="button" class="primary" id="approve">Approve</button>
+  </div>
+  <script type="module" src="approve.js"></script>
+</body>
+</html>

@@ -21,6 +21,7 @@
       <a href="/" data-tab-link="launch">Launchpad</a>
       <a href="/lp" data-tab-link="lp">LP</a>
       <a href="/swap" data-tab-link="swap">Swap</a>
+      <a href="/bridge" data-tab-link="bridge">Bridge</a>
       <a href="/faucet" data-tab-link="faucet">Faucet</a>
       <a href="/wallet" data-tab-link="wallet">Wallet</a>
       <a href="/explorer" data-tab-link="explorer">Explorer</a>
@@ -31,6 +32,8 @@
         <span id="walletLabel">Connect wallet</span>
       </button>
       <div class="wallet-menu ph-menu" id="walletMenu" hidden>
+        <button type="button" class="action primary" id="connectExtBtn">Connect LMEOW Wallet</button>
+        <p class="connect-ext-hint" id="connectExtHint">Use the Chrome extension, or open this site in the Android wallet dApp browser.</p>
         <div class="ph-select">
           <button type="button" class="ph-select-btn" id="walletSelectBtn" aria-haspopup="listbox" aria-expanded="false">
             <span class="ph-token-icon" id="walletSelectIcon">1</span>
@@ -153,7 +156,7 @@
           </button>
           <input id="tokenImageFile" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
           <input id="tokenImage" type="hidden">
-          <p class="pick-note" id="tokenImageNote">PNG, JPG, WEBP, or GIF. Up to 2 MB.</p>
+          <p class="pick-note" id="tokenImageNote">Square 512×512. PNG, JPG, WEBP, or GIF. Up to 2 MB.</p>
           <button type="button" class="pick-clear" id="tokenImageClear" hidden>Remove image</button>
         </div>
         <label>Banner</label>
@@ -164,7 +167,7 @@
           </button>
           <input id="tokenBannerFile" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
           <input id="tokenBanner" type="hidden">
-          <p class="pick-note" id="tokenBannerNote">Wide image for the token page. Up to 2 MB.</p>
+          <p class="pick-note" id="tokenBannerNote">Wide 1500×500. PNG, JPG, WEBP, or GIF. Up to 2 MB.</p>
           <button type="button" class="pick-clear" id="tokenBannerClear" hidden>Remove banner</button>
         </div>
         <label>Website</label>
@@ -174,6 +177,7 @@
           <div>
             <label>Starting supply</label>
             <select id="supply">
+              <option value="0" id="supplyZero" hidden>0</option>
               <option value="1000000" selected>1M</option>
               <option value="10000000">10M</option>
               <option value="1000000000">1B</option>
@@ -182,6 +186,8 @@
             </select>
           </div>
         </div>
+        <label class="check-row"><input id="mintable" type="checkbox"> Mintable token (supply can change later)</label>
+        <p class="pick-note" id="launchNote">After launch, the name, supply, image, banner and website cannot be changed. An ordinary launch splits supply: 95% issuer, 4% holder rewards, 1% treasury.</p>
         <button type="button" class="action primary" id="launch">Launch token</button>
       </section>
       <section class="panel">
@@ -192,6 +198,85 @@
             <tbody id="tokenRows"></tbody>
           </table>
         </div>
+      </section>
+      <section class="panel">
+        <h2>Mint or burn</h2>
+        <p class="pick-note">Only a mintable token can change supply. The mint authority mints. Any holder can burn.</p>
+        <label>Mintable token</label>
+        <select id="mintToken"></select>
+        <label>Amount</label>
+        <input id="mintAmount" value="1" inputmode="decimal">
+        <label>Mint to</label>
+        <input id="mintTo" placeholder="Leave blank to mint to this wallet">
+        <button type="button" class="action primary" id="mintBtn">Mint</button>
+        <button type="button" class="action secondary" id="burnBtn">Burn</button>
+      </section>
+      <section class="panel">
+        <h2>Airdrop</h2>
+        <p class="pick-note">One transaction can pay 2 to 64 addresses. Use one line per recipient: address then amount.</p>
+        <label>Asset</label>
+        <select id="airdropAsset"></select>
+        <label>Recipients</label>
+        <textarea id="airdropLines" rows="5" placeholder="rlmeow1... 1.5"></textarea>
+        <button type="button" class="action primary" id="airdropBtn">Send airdrop</button>
+      </section>
+      <section class="panel">
+        <h2>Holder rewards</h2>
+        <p class="pick-note">An ordinary launch puts 4% in a vault. After the first pool, the oracle snapshots Legendary holders on Solana. Connect that Solana wallet, bind it to the selected LMEOW address, then claim. The reward pays the bound LMEOW address. The Solana wallet signs in its own window.</p>
+        <label>Token</label>
+        <select id="claimToken"></select>
+        <button type="button" class="action secondary" id="connectSolBtn">Connect Solana wallet</button>
+        <p class="pick-note" id="solWalletNote">No Solana wallet connected.</p>
+        <p class="pick-note" id="claimNote">Choose a token to see whether the Legendary snapshot is ready.</p>
+        <button type="button" class="action secondary" id="bindBtn">Bind LMEOW address</button>
+        <button type="button" class="action primary" id="claimBtn">Claim reward</button>
+      </section>
+    </div>
+
+    <div class="uni-stage bridge-only">
+      <section class="uni-card bridge-card">
+        <div class="uni-card-head">
+          <h2>Bridge</h2>
+          <span class="bridge-route" id="bridgeRoute">USDC</span>
+        </div>
+        <div class="uni-box">
+          <div class="uni-box-top">
+            <span>Sell</span>
+            <span class="bal-line"><button type="button" class="max-btn" id="bridgeMax">Max</button><span id="bridgePayBal">0</span></span>
+          </div>
+          <button type="button" class="bridge-wallet" id="bridgeFromWallet">Select wallet</button>
+          <div class="uni-box-row">
+            <input id="bridgeAmount" value="1" inputmode="decimal" autocomplete="off">
+            <span class="token-pill" id="bridgePayToken">USDC · Solana</span>
+          </div>
+        </div>
+        <button type="button" class="uni-flip" id="bridgeFlip" aria-label="Swap bridge direction">↓</button>
+        <div class="uni-box">
+          <div class="uni-box-top">
+            <span>Buy</span>
+            <span id="bridgeRecvBal">0</span>
+          </div>
+          <button type="button" class="bridge-wallet" id="bridgeToWallet">Select wallet</button>
+          <div class="uni-box-row">
+            <input id="bridgeOut" value="1" readonly>
+            <span class="token-pill" id="bridgeRecvToken">USDC · LMEOW</span>
+          </div>
+        </div>
+        <p class="uni-rate" id="bridgeRate">1 USDC on Solana = 1 USDC on LMEOW.</p>
+        <p class="uni-rate" id="bridgeNote">Looking for USDC on this chain…</p>
+        <button type="button" class="uni-submit" id="bridgeSubmit">Connect wallet</button>
+        <button type="button" class="action secondary" id="bridgeFaucetBtn" hidden>Get test USDC on Solana</button>
+        <details class="bridge-details">
+          <summary>Vault and confirmations</summary>
+          <p class="pick-note" id="bridgeVaultNote">Vault details appear when the Solana side is configured.</p>
+          <p class="pick-note" id="bridgeConfirmNote">No bridge move is waiting.</p>
+          <div class="scroll">
+            <table>
+              <thead><tr><th>Move</th><th>Id</th><th>Confirmations</th><th>Status</th></tr></thead>
+              <tbody id="bridgeConfirmRows"><tr><td colspan="4">No pending bridge moves.</td></tr></tbody>
+            </table>
+          </div>
+        </details>
       </section>
     </div>
 
@@ -278,6 +363,21 @@
     <p>Local LMEOW test chain. Same look as <a href="https://lmeow.org/">lmeow.org</a> and <a href="https://legendary.fun/">legendary.fun</a>.</p>
   </div>
 </footer>
+<div class="tx-confirm" id="cropModal" hidden>
+  <div class="tx-card crop-card" role="dialog" aria-modal="true" aria-labelledby="cropTitle">
+    <h2 id="cropTitle">Crop image</h2>
+    <p class="pick-note" id="cropHint">Drag to move. Use zoom to fit the frame.</p>
+    <div class="crop-stage" id="cropStage">
+      <canvas id="cropCanvas"></canvas>
+    </div>
+    <label class="crop-zoom" for="cropZoom">Zoom</label>
+    <input id="cropZoom" type="range" min="1" max="4" step="0.01" value="1">
+    <div class="tx-actions">
+      <button type="button" class="action secondary" id="cropCancel">Cancel</button>
+      <button type="button" class="action primary" id="cropOk">Use crop</button>
+    </div>
+  </div>
+</div>
 <div class="tx-confirm" id="txConfirm" hidden>
   <div class="tx-card" role="dialog" aria-modal="true" aria-labelledby="txConfirmTitle">
     <h2 id="txConfirmTitle">Confirm</h2>
@@ -289,5 +389,6 @@
   </div>
 </div>
 <script src="/app.js"></script>
+<script type="module" src="/wallet-ui/web-provider.js"></script>
 </body>
 </html>

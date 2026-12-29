@@ -143,4 +143,8 @@
       form.submit();
     });
   }
+  document.addEventListener('error', (event) => {
+    const img = event.target;
+    if (img instanceof HTMLImageElement && img.classList.contains('token-icon')) img.remove();
+  }, true);
 })();

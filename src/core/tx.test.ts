@@ -283,8 +283,8 @@ test('parseTx rejects truncation, unknown version and type, long memo', () => {
   const v2 = bytes.slice();
   v2[0] = 2;
   assert.throws(() => parseTx(v2), isCode('bad-tx-version'));
-  // Types 0 to 10 exist now, so 11 is the first unknown type.
-  for (const type of [11, 255]) {
+  // Types 0 to 19 exist now, so 20 is the first unknown type.
+  for (const type of [20, 255]) {
     const t = bytes.slice();
     t[1] = type;
     assert.throws(() => parseTx(t), isCode('bad-tx-type'), `type ${type}`);
@@ -322,7 +322,7 @@ test('serializeTx rejects wrong field sizes', () => {
   assert.throws(() => serializeTx({ ...backupRelease, fromBackupPubKey: new Uint8Array(49) }), isCode('bad-tx-field'));
   assert.throws(() => serializeTx({ ...backupRelease, burnId: new Uint8Array(65) }), isCode('bad-tx-field'));
   assert.throws(() => serializeTx({ ...transfer, version: 2 } as unknown as Tx), isCode('bad-tx-version'));
-  assert.throws(() => serializeTx({ ...transfer, type: 11 } as unknown as Tx), isCode('bad-tx-type'));
+  assert.throws(() => serializeTx({ ...transfer, type: 20 } as unknown as Tx), isCode('bad-tx-type'));
 });
 
 test('txId hashes all bytes including the signature', () => {

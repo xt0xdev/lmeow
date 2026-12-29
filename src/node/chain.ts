@@ -15,6 +15,7 @@ import {
   requiredDifficulty,
   soloVersion,
   txSender,
+  txRecipients,
   isTokenCreate,
   storesEverydayKey,
   applyBlock,
@@ -62,11 +63,12 @@ import type {
   StateDelta,
   StateReader,
   Pool,
+  RewardBook,
   Token,
   Tx,
 } from '../core/index.ts';
 import { STATUS_INVALID, STATUS_VALID, Store, auxSum } from './store.ts';
-import type { UndoRecord } from './store.ts';
+import type { StoredReward, UndoRecord } from './store.ts';
 import { Mempool } from './mempool.ts';
 import type { WatchEvent, WatchRecord } from '../checker/host.ts';
 
@@ -304,6 +306,10 @@ interface Held {
   // Address to the place in the block of the type 0 that stored its key.
   keys: Map<string, number>;
   tokens: Map<string, Token>;
+  tokenMints: string[];
+  tokenBurns: string[];
+  rewards: Map<string, RewardBook>;
+  binds: Map<string, Bytes | undefined>;
   tokenBalances: Map<string, bigint>;
   pools: Map<string, Pool | undefined>;
   lpBalances: Map<string, bigint>;
@@ -474,6 +480,13 @@ export class ChainState extends EventEmitter {
       getTokenBalance: (a, id) => this.store.getTokenBalance(a, id),
       getPool: (id) => this.store.getPool(id),
       getLpBalance: (a, id) => this.store.getLpBalance(a, id),
+      hasTokenMint: (id) => this.store.hasTokenMint(id),
+      hasTokenBurn: (id) => this.store.hasTokenBurn(id),
+      getReward: (id) => this.store.getReward(id),
+      getBind: (owner) => this.store.getBind(owner),
+      getBindByLmeow: (lmeow) => this.store.getBindByLmeow(lmeow),
+      listAccounts: () => this.store.listAccounts(),
+      listPools: () => this.store.listPools(),
     };
     try {
       this.initGenesis();
@@ -1856,6 +1869,10 @@ export class ChainState extends EventEmitter {
     // A key itself, the held block that stored it, or undefined for no key.
     const keys = new Map<string, Bytes | Entry | undefined>();
     const tokens = new Map<string, Token | undefined>();
+    const tokenMints = new Map<string, boolean>();
+    const tokenBurns = new Map<string, boolean>();
+    const rewards = new Map<string, RewardBook | undefined>();
+    const binds = new Map<string, Bytes | undefined>();
     const tokenBalances = new Map<string, bigint>();
     const pools = new Map<string, Pool | undefined>();
     const lpBalances = new Map<string, bigint>();
@@ -1867,6 +1884,14 @@ export class ChainState extends EventEmitter {
       for (const b of undo.burns) burns.set(b, false);
       for (const k of undo.keys ?? []) keys.set(k, undefined);
       for (const id of undo.tokens ?? []) tokens.set(id, undefined);
+      for (const row of undo.tokenSupply ?? []) {
+        const current = tokens.has(row.id) ? tokens.get(row.id) : this.store.getToken(fromHex(row.id));
+        if (current) tokens.set(row.id, { ...current, supply: BigInt(row.supply) });
+      }
+      for (const id of undo.tokenMints ?? []) tokenMints.set(id, false);
+      for (const id of undo.tokenBurns ?? []) tokenBurns.set(id, false);
+      for (const row of undo.rewards ?? []) rewards.set(row.token, row.book ? rewardFromStored(row.token, row.book) : undefined);
+      for (const row of undo.binds ?? []) binds.set(row.solana, row.lmeow ? fromHex(row.lmeow) : undefined);
       for (const row of undo.tokenBalances ?? []) tokenBalances.set(row.key, row.balance === null ? 0n : BigInt(row.balance));
       for (const row of undo.pools ?? []) {
         pools.set(row.token, row.pool ? { tokenId: fromHex(row.token), lmeow: BigInt(row.pool.lmeow), token: BigInt(row.pool.token), lpSupply: BigInt(row.pool.lp) } : undefined);
@@ -1879,6 +1904,10 @@ export class ChainState extends EventEmitter {
       for (const b of held.burns) burns.set(b, true);
       for (const hex of held.keys.keys()) keys.set(hex, e);
       for (const [hex, token] of held.tokens) tokens.set(hex, token);
+      for (const id of held.tokenMints) tokenMints.set(id, true);
+      for (const id of held.tokenBurns) tokenBurns.set(id, true);
+      for (const [hex, book] of held.rewards) rewards.set(hex, book);
+      for (const [hex, lmeow] of held.binds) binds.set(hex, lmeow);
       for (const [key, bal] of held.tokenBalances) tokenBalances.set(key, bal);
       for (const [hex, pool] of held.pools) pools.set(hex, pool);
       for (const [key, bal] of held.lpBalances) lpBalances.set(key, bal);
@@ -1891,6 +1920,8 @@ export class ChainState extends EventEmitter {
         return accounts.has(hex) ? accounts.get(hex) : this.store.getAccount(a);
       },
       hasBurn: (b) => burns.get(toHex(b)) ?? this.store.hasBurn(b),
+      hasTokenMint: (id) => tokenMints.get(toHex(id)) ?? this.store.hasTokenMint(id),
+      hasTokenBurn: (id) => tokenBurns.get(toHex(id)) ?? this.store.hasTokenBurn(id),
       getPubKey: (a) => {
         const hex = toHex(a);
         if (!keys.has(hex)) return this.store.getPubKey(a);
@@ -1928,6 +1959,41 @@ export class ChainState extends EventEmitter {
         const key = `${toHex(a)}:${toHex(id)}`;
         return lpBalances.has(key) ? lpBalances.get(key)! : this.store.getLpBalance(a, id);
       },
+      getReward: (id) => {
+        const hex = toHex(id);
+        return rewards.has(hex) ? rewards.get(hex) : this.store.getReward(id);
+      },
+      getBind: (owner) => {
+        const hex = toHex(owner);
+        return binds.has(hex) ? binds.get(hex) : this.store.getBind(owner);
+      },
+      getBindByLmeow: (lmeow) => {
+        for (const [ownerHex, bound] of binds) {
+          if (bound && equal(bound, lmeow)) return fromHex(ownerHex);
+        }
+        const stored = this.store.getBindByLmeow(lmeow);
+        if (stored && binds.has(toHex(stored)) && binds.get(toHex(stored)) === undefined) return undefined;
+        if (stored && binds.has(toHex(stored))) return undefined;
+        return stored;
+      },
+      listAccounts: () => {
+        const map = new Map<string, { address: Bytes; balance: bigint }>();
+        for (const row of this.store.listAccounts()) map.set(toHex(row.address), row);
+        for (const [hex, acct] of accounts) {
+          if (acct === undefined) map.delete(hex);
+          else map.set(hex, { address: fromHex(hex), balance: acct.balance });
+        }
+        return [...map.values()];
+      },
+      listPools: () => {
+        const map = new Map<string, Pool>();
+        for (const pool of this.store.listPools()) map.set(toHex(pool.tokenId), pool);
+        for (const [hex, pool] of pools) {
+          if (pool === undefined) map.delete(hex);
+          else map.set(hex, pool);
+        }
+        return [...map.values()];
+      },
     };
 
     let holding = true;
@@ -1944,6 +2010,10 @@ export class ChainState extends EventEmitter {
       for (const b of delta.burns) burns.set(b, true);
       for (const [hex, key] of delta.keys) keys.set(hex, key);
       for (const [hex, token] of delta.tokens) tokens.set(hex, token);
+      for (const id of delta.tokenMints) tokenMints.set(id, true);
+      for (const id of delta.tokenBurns) tokenBurns.set(id, true);
+      for (const [hex, book] of delta.rewards) rewards.set(hex, book);
+      for (const [hex, lmeow] of delta.binds) binds.set(hex, lmeow);
       for (const [key, bal] of delta.tokenBalances) tokenBalances.set(key, bal);
       for (const [hex, pool] of delta.pools) pools.set(hex, pool);
       for (const [key, bal] of delta.lpBalances) lpBalances.set(key, bal);
@@ -1991,7 +2061,7 @@ export class ChainState extends EventEmitter {
         if (delta.keys.has(from) && !keys.has(from)) keys.set(from, at);
       }
     }
-    const bytes = HELD_BLOCK_BYTES + (delta.accounts.size + delta.burns.length + keys.size + delta.tokens.size + delta.tokenBalances.size + delta.pools.size + delta.lpBalances.size) * HELD_ENTRY_BYTES;
+    const bytes = HELD_BLOCK_BYTES + (delta.accounts.size + delta.burns.length + keys.size + delta.tokens.size + delta.tokenMints.length + delta.tokenBurns.length + delta.rewards.size + delta.binds.size + delta.tokenBalances.size + delta.pools.size + delta.lpBalances.size) * HELD_ENTRY_BYTES;
     return {
       id: toHex(e.id),
       height: e.header.height,
@@ -1999,6 +2069,10 @@ export class ChainState extends EventEmitter {
       burns: delta.burns,
       keys,
       tokens: delta.tokens,
+      tokenMints: delta.tokenMints,
+      tokenBurns: delta.tokenBurns,
+      rewards: delta.rewards,
+      binds: delta.binds,
       tokenBalances: delta.tokenBalances,
       pools: delta.pools,
       lpBalances: delta.lpBalances,
@@ -2069,7 +2143,12 @@ export class ChainState extends EventEmitter {
       burns: delta.burns,
       keys: [...delta.keys.keys()],
       released: delta.released.toString(),
-      tokens: [...delta.tokens.keys()],
+      tokens: [],
+      tokenSupply: [],
+      tokenMints: delta.tokenMints,
+      tokenBurns: delta.tokenBurns,
+      rewards: [],
+      binds: [],
       tokenBalances: [],
       pools: [],
       lpBalances: [],
@@ -2082,7 +2161,25 @@ export class ChainState extends EventEmitter {
     }
     for (const b of delta.burns) this.store.addBurn(fromHex(b));
     for (const [hex, key] of delta.keys) this.store.putPubKey(fromHex(hex), key);
-    for (const token of delta.tokens.values()) this.store.putToken(token);
+    for (const token of delta.tokens.values()) {
+      const hex = toHex(token.id);
+      const before = this.store.getToken(token.id);
+      if (!before) undo.tokens!.push(hex);
+      else undo.tokenSupply!.push({ id: hex, supply: before.supply.toString() });
+      this.store.putToken(token);
+    }
+    for (const id of delta.tokenMints) this.store.addTokenMint(fromHex(id));
+    for (const id of delta.tokenBurns) this.store.addTokenBurn(fromHex(id));
+    for (const [hex, book] of delta.rewards) {
+      undo.rewards!.push({ token: hex, book: this.store.storedReward(fromHex(hex)) });
+      this.store.putReward(book);
+    }
+    for (const [hex, lmeow] of delta.binds) {
+      const before = this.store.getBind(fromHex(hex));
+      undo.binds!.push({ solana: hex, lmeow: before ? Buffer.from(before).toString('hex') : null });
+      if (lmeow) this.store.putBind(fromHex(hex), lmeow);
+      else this.store.delBind(fromHex(hex));
+    }
     for (const [key, balance] of delta.tokenBalances) {
       const [addrHex, tokenHex] = key.split(':');
       const addr = fromHex(addrHex);
@@ -2119,12 +2216,14 @@ export class ChainState extends EventEmitter {
       this.store.putTx(id, height, serializeTx(tx, true));
       const from = txSender(tx);
       this.store.putHistory(from, height, id);
-      if (!equal(from, tx.to)) this.store.putHistory(tx.to, height, id);
+      for (const to of txRecipients(tx)) {
+        if (!equal(from, to)) this.store.putHistory(to, height, id);
+      }
     }
     if (this.watchEvents) {
       // The ledger after this block for every address the checker's digest reads.
       const records: WatchRecord[] = [];
-      for (const a of [...block.txs.flatMap((tx) => [txSender(tx), tx.to]), block.header.miner]) {
+      for (const a of [...block.txs.flatMap((tx) => [txSender(tx), ...txRecipients(tx)]), block.header.miner]) {
         const acct = this.store.getAccount(a);
         records.push({ address: a, balance: acct?.balance ?? 0n, nonce: acct?.nonce ?? 0, key: this.store.getPubKey(a) });
       }
@@ -2193,6 +2292,20 @@ export class ChainState extends EventEmitter {
     for (const b of undo.burns) this.store.delBurn(fromHex(b));
     for (const hex of undo.keys ?? []) this.store.delPubKey(fromHex(hex));
     for (const hex of undo.tokens ?? []) this.store.delToken(fromHex(hex));
+    for (const row of undo.tokenSupply ?? []) {
+      const token = this.store.getToken(fromHex(row.id));
+      if (token) this.store.putToken({ ...token, supply: BigInt(row.supply) });
+    }
+    for (const id of undo.tokenMints ?? []) this.store.delTokenMint(fromHex(id));
+    for (const id of undo.tokenBurns ?? []) this.store.delTokenBurn(fromHex(id));
+    for (const row of undo.rewards ?? []) {
+      if (row.book === null) this.store.delReward(fromHex(row.token));
+      else this.store.putReward(rewardFromStored(row.token, row.book));
+    }
+    for (const row of undo.binds ?? []) {
+      if (row.lmeow === null) this.store.delBind(fromHex(row.solana));
+      else this.store.putBind(fromHex(row.solana), fromHex(row.lmeow));
+    }
     for (const row of undo.tokenBalances ?? []) {
       const [addrHex, tokenHex] = row.key.split(':');
       this.store.putTokenBalance(fromHex(addrHex), fromHex(tokenHex), row.balance === null ? 0n : BigInt(row.balance));
@@ -2266,6 +2379,31 @@ export class ChainState extends EventEmitter {
 
   lpBalances(address: Bytes): { tokenId: Bytes; balance: bigint }[] {
     return this.store.listLpBalances(address);
+  }
+
+  tokenHolders(tokenId: Bytes): { address: Bytes; balance: bigint }[] {
+    return this.store.listTokenHolders(tokenId);
+  }
+
+  holders(): { address: Bytes; balance: bigint }[] {
+    return this.store.listAccounts().sort((a, b) => (a.balance === b.balance ? 0 : a.balance > b.balance ? -1 : 1));
+  }
+
+  bind(solanaOwner: Bytes): Bytes | undefined {
+    return this.store.getBind(solanaOwner);
+  }
+
+  bindByLmeow(lmeow: Bytes): Bytes | undefined {
+    return this.store.getBindByLmeow(lmeow);
+  }
+
+  reward(tokenId: Bytes): RewardBook | undefined {
+    const book = this.store.getReward(tokenId);
+    if (!book) return undefined;
+    if (book.graduatedHeight === null && this.store.getPool(tokenId)) {
+      return { ...book, graduatedHeight: 1 };
+    }
+    return book;
   }
 
   tokenBalances(address: Bytes): { token: Token; balance: bigint }[] {
@@ -2607,4 +2745,21 @@ export class ChainState extends EventEmitter {
     const span = tip.header.timestamp - window[0].timestamp;
     return span > 0 ? Number(work) / span : 0;
   }
+}
+
+function rewardFromStored(tokenHex: string, stored: StoredReward): RewardBook {
+  return {
+    tokenId: fromHex(tokenHex),
+    remaining: BigInt(stored.remaining),
+    graduatedHeight: stored.graduatedHeight ?? null,
+    openHeight: stored.openHeight,
+    eligibleTotal: BigInt(stored.eligibleTotal),
+    vaultAtOpen: BigInt(stored.vaultAtOpen),
+    holders: stored.holders.map((h) => ({
+      address: fromHex(h.addr),
+      platformBalance: BigInt(h.platform),
+      amount: BigInt(h.amount),
+      claimed: h.claimed,
+    })),
+  };
 }

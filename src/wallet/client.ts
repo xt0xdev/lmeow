@@ -103,7 +103,9 @@ export class NodeClient {
         type: typeof t.type === 'number' ? t.type : typeof t.type === 'string' && /^\d+$/.test(t.type) ? Number(t.type) : 0,
         from: String(t.from ?? ''),
         to: String(t.to ?? ''),
-        amount: toBig(t.amount ?? 0, 'amount'),
+        amount: Array.isArray(t.outputs)
+          ? toBig(((t.outputs as { to?: unknown; amount?: unknown }[]).find((out) => String(out.to ?? '') === address) ?? { amount: t.amount ?? 0 }).amount ?? 0, 'amount')
+          : toBig(t.amount ?? 0, 'amount'),
         fee: toBig(t.fee ?? 0, 'fee'),
         memo: memoText(t.memo),
       };

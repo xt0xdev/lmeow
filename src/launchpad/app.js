@@ -1,5 +1,5 @@
 const path = location.pathname;
-const tab = path === '/lp' ? 'lp' : path === '/swap' || path === '/dex' ? 'swap' : path === '/faucet' ? 'faucet' : path === '/wallet' ? 'wallet' : path.startsWith('/explorer') ? 'explorer' : 'launch';
+const tab = path === '/lp' ? 'lp' : path === '/swap' || path === '/dex' ? 'swap' : path === '/bridge' ? 'bridge' : path === '/faucet' ? 'faucet' : path === '/wallet' ? 'wallet' : path.startsWith('/explorer') ? 'explorer' : 'launch';
 document.body.dataset.tab = tab;
 for (const link of document.querySelectorAll('[data-tab-link]')) {
   if (link.getAttribute('data-tab-link') === tab) link.setAttribute('aria-current', 'page');
@@ -53,7 +53,11 @@ function loadWallets() {
     if (address) slots[0] = { session, address, mnemonic: '' };
   }
   const savedActive = store.get('lmeow-active');
-  let active = savedActive === 'mine' || /^mine:\d+$/.test(savedActive) ? (savedActive === 'mine' ? 'mine:0' : savedActive) : Number(savedActive || '0');
+  let active = !savedActive
+    ? 'ext'
+    : savedActive === 'ext' || savedActive === 'mine' || /^mine:\d+$/.test(savedActive)
+      ? (savedActive === 'mine' ? 'mine:0' : savedActive)
+      : Number(savedActive);
   if (typeof active === 'number' && (!Number.isInteger(active) || active < 0 || active >= SLOT_COUNT)) active = 0;
   const savedAddress = store.get('lmeow-active-address');
   if (typeof active === 'number' && savedAddress) {
@@ -63,6 +67,7 @@ function loadWallets() {
   if (typeof active === 'number' && !slots[active].address) {
     const first = slots.findIndex((w) => w.address);
     if (first >= 0) active = first;
+    else if (!savedActive) active = 'ext';
   }
   return { slots, active };
 }
@@ -70,6 +75,40 @@ function loadWallets() {
 const loaded = loadWallets();
 const state = { slots: loaded.slots, active: loaded.active };
 let testToolsOpen = false;
+let extAddress = '';
+
+function usingExt() {
+  return state.active === 'ext';
+}
+
+function hasExtProvider() {
+  return Boolean(window.lmeow && window.lmeow.isLmeow);
+}
+
+async function connectExt() {
+  if (!hasExtProvider()) throw new Error('Install the LMEOW Wallet from the Wallet tab, reload this page, then connect.');
+  const accounts = await window.lmeow.request({ method: 'lmeow_requestAccounts' });
+  extAddress = Array.isArray(accounts) && accounts[0] ? String(accounts[0]) : '';
+  if (!extAddress) throw new Error('The LMEOW wallet did not share an address.');
+  return extAddress;
+}
+
+function renderConnectExt() {
+  const btn = el('connectExtBtn');
+  const hint = el('connectExtHint');
+  if (btn) {
+    btn.textContent = usingExt() && extAddress ? 'LMEOW Wallet connected' : 'Connect LMEOW Wallet';
+  }
+  if (!hint) return;
+  if (usingExt() && extAddress) hint.textContent = extAddress;
+  else if (hasExtProvider()) hint.textContent = 'Approve the connection in the LMEOW Wallet window.';
+  else hint.innerHTML = 'Create a wallet on the <a href="/wallet">Wallet</a> tab, or install the Chrome extension. On Android, open this site in the wallet dApp browser.';
+}
+
+async function submitExt(kind, fields) {
+  await connectExt();
+  return window.lmeow.request({ method: 'lmeow_signAndSend', params: { kind, fields } });
+}
 
 function selectedIndex() {
   return state.active;
@@ -117,6 +156,9 @@ function usingMine() {
 }
 
 function current() {
+  if (usingExt()) {
+    return { session: '', address: extAddress, mnemonic: '', mine: false, ext: true };
+  }
   if (usingMine()) {
     const vault = myVault();
     return { session: '', address: vault && vault.address ? String(vault.address) : '', mnemonic: '', mine: true };
@@ -150,21 +192,7 @@ async function adoptOpen() {
   const open = await api('/api/open');
   const wallets = open.wallets || [];
   if (!wallets.length) return;
-  if (!state.slots.some((wallet) => wallet.address)) {
-    for (let i = 0; i < Math.min(SLOT_COUNT, wallets.length); i++) {
-      state.slots[i] = { session: wallets[i].session || '', address: wallets[i].address || '', mnemonic: wallets[i].mnemonic || '' };
-    }
-    state.active = 0;
-    saveWallets();
-    return;
-  }
-  for (const wallet of state.slots) {
-    const match = wallets.find((row) => row.address === wallet.address);
-    if (!match) continue;
-    wallet.session = match.session || wallet.session;
-    wallet.mnemonic = match.mnemonic || wallet.mnemonic;
-  }
-  saveWallets();
+  if (!state.slots.some((wallet) => wallet.address)) return;
 }
 
 function shortAddr(address) {
@@ -193,14 +221,15 @@ function renderWalletChip() {
   paintAvatar(wallet.address);
   if (wallet.address) {
     const bal = market.account && market.account.balance ? coins(market.account.balance) : '';
-    const name = wallet.mine ? mineName(Math.max(0, mineIndex())) : shortAddr(wallet.address);
+    const name = wallet.ext ? 'LMEOW Wallet' : wallet.mine ? mineName(Math.max(0, mineIndex())) : shortAddr(wallet.address);
     const locked = wallet.mine && !mineKey ? ' · locked' : '';
     label.textContent = (bal ? name + ' · ' + bal.replace(' LMEOW', '') : name) + locked;
     button.title = wallet.address;
   } else {
-    label.textContent = wallet.mine ? mineName(Math.max(0, mineIndex())) : 'Connect wallet';
-    button.title = wallet.mine ? 'Create MyWallet' : 'Connect wallet';
+    label.textContent = 'Connect wallet';
+    button.title = wallet.ext ? 'Connect LMEOW Wallet' : wallet.mine ? 'Create MyWallet' : 'Connect wallet';
   }
+  if (typeof paintBridge === 'function') paintBridge();
 }
 
 function tokenHue(text) {
@@ -213,6 +242,27 @@ function paintTokenIcon(node, label, seed) {
   if (!node) return;
   node.textContent = String(label || '?').slice(0, 2).toUpperCase();
   node.style.background = `linear-gradient(135deg, hsl(${tokenHue(seed)} 78% 58%), hsl(${(tokenHue(seed) + 40) % 360} 70% 40%))`;
+}
+
+function tokenImageCid(token) {
+  try {
+    const meta = JSON.parse(String(token && token.metadata || ''));
+    const match = /^ipfs:\/\/(b[a-z2-7]{50,120})$/i.exec(String(meta && meta.image || '').trim());
+    return match ? match[1].toLowerCase() : '';
+  } catch {
+    return '';
+  }
+}
+
+function tokenIconHtml(token) {
+  const ticker = String(token && token.ticker || '?');
+  const id = String(token && token.id || ticker);
+  const letters = esc(ticker.slice(0, 2).toUpperCase());
+  const hue = tokenHue(id);
+  const placeholder = `<span class="token-icon placeholder" style="background:linear-gradient(135deg, hsl(${hue} 78% 58%), hsl(${(hue + 40) % 360} 70% 40%))" aria-hidden="true">${letters}</span>`;
+  const cid = tokenImageCid(token);
+  if (!cid) return `<span class="token-icon-slot">${placeholder}</span>`;
+  return `<span class="token-icon-slot">${placeholder}<img class="token-icon" src="/ipfs/${esc(cid)}" alt="" width="32" height="32"></span>`;
 }
 
 function closePhMenus() {
@@ -295,23 +345,26 @@ function renderWalletPick() {
   if (vaults.length && vaults.length < 8) {
     mineRows.push({ value: 'add-mine', name: 'Add MyWallet', meta: 'create another', icon: '+', seed: 'add-mine' });
   }
-  pick.innerHTML = mineRows.map((row) => `<option value="${row.value}">${row.name} — ${row.meta}</option>`).join('')
+  const extRow = { value: 'ext', name: 'LMEOW Wallet', meta: extAddress ? shortAddr(extAddress) : (hasExtProvider() ? 'connect wallet' : 'open wallet'), icon: 'LW', seed: extAddress || 'ext' };
+  renderConnectExt();
+  pick.innerHTML = `<option value="ext">LMEOW Wallet — ${extRow.meta}</option>`
+    + mineRows.map((row) => `<option value="${row.value}">${row.name} — ${row.meta}</option>`).join('')
     + state.slots.map((wallet, i) =>
       `<option value="${i}">${testName(i)} — ${wallet.address ? shortAddr(wallet.address) : 'empty'}</option>`
     ).join('');
   pick.value = String(state.active);
-  if (el('testWalletToggle')) el('testWalletToggle').hidden = usingMine();
-  if (el('testWalletTools')) el('testWalletTools').hidden = usingMine() || !testToolsOpen;
+  if (el('testWalletToggle')) el('testWalletToggle').hidden = usingMine() || usingExt();
+  if (el('testWalletTools')) el('testWalletTools').hidden = usingMine() || usingExt() || !testToolsOpen;
   if (el('mineWalletTools')) el('mineWalletTools').hidden = !usingMine();
-  if (el('showWords')) el('showWords').hidden = usingMine() || !testToolsOpen;
-  const currentName = usingMine() ? mineName(Math.max(0, mineIndex())) : testName(Number(state.active) || 0);
-  const currentMeta = current().address ? shortAddr(current().address) : (usingMine() ? 'not created' : 'empty');
+  if (el('showWords')) el('showWords').hidden = usingMine() || usingExt() || !testToolsOpen;
+  const currentName = usingExt() ? 'LMEOW Wallet' : usingMine() ? mineName(Math.max(0, mineIndex())) : testName(Number(state.active) || 0);
+  const currentMeta = current().address ? shortAddr(current().address) : (usingExt() ? extRow.meta : usingMine() ? 'not created' : 'empty');
   if (el('walletSelectName')) el('walletSelectName').textContent = currentName;
   if (el('walletSelectMeta')) el('walletSelectMeta').textContent = currentMeta;
-  paintTokenIcon(el('walletSelectIcon'), usingMine() ? String(Math.max(0, mineIndex()) + 1).padStart(2, '0') : String(Number(state.active) + 1), current().address || currentName);
+  paintTokenIcon(el('walletSelectIcon'), usingExt() ? 'LW' : usingMine() ? String(Math.max(0, mineIndex()) + 1).padStart(2, '0') : String(Number(state.active) + 1), current().address || currentName);
   const walletMenu = el('walletSelectMenu');
   if (walletMenu) {
-    const rows = mineRows.concat(state.slots.map((wallet, i) => ({
+    const rows = [extRow].concat(mineRows).concat(state.slots.map((wallet, i) => ({
       value: String(i),
       name: testName(i),
       meta: wallet.address ? shortAddr(wallet.address) : 'empty',
@@ -423,6 +476,22 @@ function formatTokenAmount(units, decimals) {
 const TOKEN_DECIMALS = 6;
 
 const imageUploads = { tokenImage: Promise.resolve(), tokenBanner: Promise.resolve() };
+const IMAGE_SPECS = {
+  tokenImage: { kind: 'image', width: 512, height: 512, note: 'Square 512×512. PNG, JPG, WEBP, or GIF. Up to 2 MB.' },
+  tokenBanner: { kind: 'banner', width: 1500, height: 500, note: 'Wide 1500×500. PNG, JPG, WEBP, or GIF. Up to 2 MB.' },
+};
+const cropState = {
+  kind: '',
+  emptyHint: '',
+  sourceType: '',
+  bitmap: null,
+  scale: 1,
+  minScale: 1,
+  x: 0,
+  y: 0,
+  drag: null,
+  resolve: null,
+};
 
 function setPickPreview(kind, src, hint) {
   const preview = el(kind + 'Preview');
@@ -451,30 +520,209 @@ function bindImagePick(kind, emptyHint) {
       hidden.value = '';
       file.value = '';
       setPickPreview(kind, '', emptyHint);
-      if (note) note.textContent = kind === 'tokenBanner' ? 'Wide image for the token page. Up to 2 MB.' : 'PNG, JPG, WEBP, or GIF. Up to 2 MB.';
+      if (note) note.textContent = IMAGE_SPECS[kind].note;
     };
   }
   file.onchange = () => {
     const chosen = file.files && file.files[0];
+    file.value = '';
     if (!chosen) return;
-    const local = URL.createObjectURL(chosen);
+    imageUploads[kind] = cropThenUpload(kind, emptyHint, chosen);
+  };
+}
+
+function cropView() {
+  const stage = el('cropStage');
+  const canvas = el('cropCanvas');
+  const width = Math.max(1, Math.round(stage.clientWidth));
+  const height = Math.max(1, Math.round(stage.clientHeight));
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+  }
+  return { canvas, width, height };
+}
+
+function clampCrop() {
+  const view = cropView();
+  const bitmap = cropState.bitmap;
+  if (!bitmap) return;
+  const drawW = bitmap.width * cropState.scale;
+  const drawH = bitmap.height * cropState.scale;
+  cropState.x = Math.min(0, Math.max(view.width - drawW, cropState.x));
+  cropState.y = Math.min(0, Math.max(view.height - drawH, cropState.y));
+}
+
+function drawCrop() {
+  const bitmap = cropState.bitmap;
+  if (!bitmap) return;
+  clampCrop();
+  const view = cropView();
+  const ctx = view.canvas.getContext('2d');
+  ctx.fillStyle = '#070612';
+  ctx.fillRect(0, 0, view.width, view.height);
+  ctx.drawImage(bitmap, cropState.x, cropState.y, bitmap.width * cropState.scale, bitmap.height * cropState.scale);
+}
+
+function fitCrop() {
+  const bitmap = cropState.bitmap;
+  if (!bitmap) return;
+  const view = cropView();
+  cropState.minScale = Math.max(view.width / bitmap.width, view.height / bitmap.height);
+  const zoom = Number(el('cropZoom').value) || 1;
+  cropState.scale = cropState.minScale * zoom;
+  cropState.x = (view.width - bitmap.width * cropState.scale) / 2;
+  cropState.y = (view.height - bitmap.height * cropState.scale) / 2;
+  drawCrop();
+}
+
+function closeCrop(result) {
+  const modal = el('cropModal');
+  if (modal) modal.hidden = true;
+  if (cropState.bitmap) cropState.bitmap.close();
+  cropState.bitmap = null;
+  cropState.drag = null;
+  const resolve = cropState.resolve;
+  cropState.resolve = null;
+  if (resolve) resolve(result);
+}
+
+async function openCrop(kind, file) {
+  const spec = IMAGE_SPECS[kind];
+  const modal = el('cropModal');
+  const stage = el('cropStage');
+  const title = el('cropTitle');
+  const hint = el('cropHint');
+  if (!modal || !stage) throw new Error('crop picker is missing');
+  if (cropState.bitmap) cropState.bitmap.close();
+  cropState.kind = kind;
+  cropState.sourceType = file.type || '';
+  cropState.bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  stage.classList.toggle('banner', kind === 'tokenBanner');
+  stage.classList.toggle('square', kind !== 'tokenBanner');
+  if (title) title.textContent = kind === 'tokenBanner' ? 'Crop banner' : 'Crop token image';
+  if (hint) hint.textContent = `Drag to move. Zoom to fill the ${spec.width}×${spec.height} frame.`;
+  el('cropZoom').value = '1';
+  modal.hidden = false;
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  fitCrop();
+  return new Promise((resolve) => {
+    cropState.resolve = resolve;
+  });
+}
+
+function canvasBlob(canvas, type) {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (!blob) reject(new Error('could not crop the image'));
+      else resolve(blob);
+    }, type, 0.92);
+  });
+}
+
+async function croppedBlob(kind, sourceType) {
+  const spec = IMAGE_SPECS[kind];
+  const bitmap = cropState.bitmap;
+  const view = cropView();
+  const canvas = document.createElement('canvas');
+  canvas.width = spec.width;
+  canvas.height = spec.height;
+  const ctx = canvas.getContext('2d');
+  const sx = -cropState.x / cropState.scale;
+  const sy = -cropState.y / cropState.scale;
+  const sw = view.width / cropState.scale;
+  const sh = view.height / cropState.scale;
+  ctx.fillStyle = '#070612';
+  ctx.fillRect(0, 0, spec.width, spec.height);
+  ctx.drawImage(bitmap, sx, sy, sw, sh, 0, 0, spec.width, spec.height);
+  const preferJpeg = sourceType === 'image/jpeg';
+  let blob = await canvasBlob(canvas, preferJpeg ? 'image/jpeg' : 'image/png');
+  if (blob.size > 2 * 1024 * 1024) blob = await canvasBlob(canvas, 'image/jpeg');
+  if (blob.size > 2 * 1024 * 1024) throw new Error('image must be 2 MB or smaller');
+  return blob;
+}
+
+async function cropThenUpload(kind, emptyHint, chosen) {
+  const hidden = el(kind);
+  const note = el(kind + 'Note');
+  try {
+    const cropped = await openCrop(kind, chosen);
+    if (!cropped) {
+      if (note && !hidden.value) note.textContent = IMAGE_SPECS[kind].note;
+      return;
+    }
+    const local = URL.createObjectURL(cropped);
     setPickPreview(kind, local, emptyHint);
     if (note) note.textContent = 'Saving image…';
-    imageUploads[kind] = (async () => {
-      const res = await fetch('/api/ipfs', { method: 'POST', headers: { 'content-type': chosen.type || 'application/octet-stream' }, body: chosen });
-      const data = await res.json();
-      if (!res.ok || data.error) throw new Error(data.error || 'could not save the image');
-      hidden.value = data.uri;
-      setPickPreview(kind, '/ipfs/' + data.cid, emptyHint);
-      if (note) note.textContent = 'Image ready.';
-      URL.revokeObjectURL(local);
-    })().catch((err) => {
-      hidden.value = '';
-      setPickPreview(kind, '', emptyHint);
-      if (note) note.textContent = err.message;
-      say(err.message, true);
+    const res = await fetch('/api/ipfs?kind=' + IMAGE_SPECS[kind].kind, {
+      method: 'POST',
+      headers: { 'content-type': cropped.type || 'application/octet-stream' },
+      body: cropped,
     });
+    const data = await res.json();
+    if (!res.ok || data.error) throw new Error(data.error || 'could not save the image');
+    hidden.value = data.uri;
+    setPickPreview(kind, '/ipfs/' + data.cid, emptyHint);
+    if (note) note.textContent = 'Image ready.';
+    URL.revokeObjectURL(local);
+  } catch (err) {
+    hidden.value = '';
+    setPickPreview(kind, '', emptyHint);
+    if (note) note.textContent = err.message;
+    say(err.message, true);
+    throw err;
+  }
+}
+
+function bindCropModal() {
+  const modal = el('cropModal');
+  const stage = el('cropStage');
+  const zoom = el('cropZoom');
+  if (!modal || !stage || !zoom) return;
+  el('cropCancel').onclick = () => closeCrop(null);
+  el('cropOk').onclick = async () => {
+    try {
+      const blob = await croppedBlob(cropState.kind, cropState.sourceType);
+      closeCrop(blob);
+    } catch (err) {
+      say(err.message, true);
+    }
   };
+  zoom.oninput = () => {
+    const bitmap = cropState.bitmap;
+    if (!bitmap) return;
+    const view = cropView();
+    const cx = view.width / 2;
+    const cy = view.height / 2;
+    const imgX = (cx - cropState.x) / cropState.scale;
+    const imgY = (cy - cropState.y) / cropState.scale;
+    cropState.scale = cropState.minScale * (Number(zoom.value) || 1);
+    cropState.x = cx - imgX * cropState.scale;
+    cropState.y = cy - imgY * cropState.scale;
+    drawCrop();
+  };
+  stage.onpointerdown = (ev) => {
+    if (!cropState.bitmap) return;
+    stage.setPointerCapture(ev.pointerId);
+    stage.classList.add('dragging');
+    cropState.drag = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, ox: cropState.x, oy: cropState.y };
+  };
+  stage.onpointermove = (ev) => {
+    if (!cropState.drag || cropState.drag.id !== ev.pointerId) return;
+    cropState.x = cropState.drag.ox + (ev.clientX - cropState.drag.x);
+    cropState.y = cropState.drag.oy + (ev.clientY - cropState.drag.y);
+    drawCrop();
+  };
+  const endDrag = (ev) => {
+    if (!cropState.drag || cropState.drag.id !== ev.pointerId) return;
+    cropState.drag = null;
+    stage.classList.remove('dragging');
+  };
+  stage.onpointerup = endDrag;
+  stage.onpointercancel = endDrag;
+  modal.addEventListener('click', (ev) => {
+    if (ev.target === modal) closeCrop(null);
+  });
 }
 
 function packTokenMetadata() {
@@ -490,14 +738,20 @@ function packTokenMetadata() {
   return text;
 }
 
-function rawTokenSupply(whole, decimals) {
+function rawTokenSupply(whole, decimals, mintable = false) {
   const d = Number(decimals);
   if (d !== TOKEN_DECIMALS) throw new Error('tokens use 6 decimals');
   if (!/^\d+$/.test(String(whole))) throw new Error('starting supply must be a whole number');
   const raw = BigInt(whole) * 10n ** BigInt(d);
-  if (raw <= 0n) throw new Error('starting supply must be above zero');
+  if (!mintable && raw <= 0n) throw new Error('starting supply must be above zero');
   if (raw > 18446744073709551615n) throw new Error('that supply is too large for these decimals');
   return raw;
+}
+
+function randomOpId() {
+  const bytes = new Uint8Array(64);
+  crypto.getRandomValues(bytes);
+  return bytes;
 }
 
 function copyIcon() {
@@ -773,16 +1027,33 @@ async function refresh() {
   const pools = await api('/api/pools');
   market.tokens = tokens.tokens || [];
   market.pools = pools.pools || [];
+  refreshBridgeNote().catch(() => {});
   const poolById = Object.fromEntries(market.pools.map((p) => [p.tokenId, p]));
   if (el('tokenRows')) {
     const rows = market.tokens.map((t) => {
       const p = poolById[t.id];
       const href = '/explorer/token/' + encodeURIComponent(t.id);
-      return `<tr class="token-row" data-open-token="${esc(t.id)}"><td><a href="${href}">${esc(t.ticker)}</a></td><td><a href="${href}">${esc(t.name)}</a></td><td>${copyCaButton(t.id)}</td><td>${esc(formatTokenAmount(t.supply, t.decimals))}</td><td>${p ? coins(p.lmeow) : '—'}</td><td>${p ? formatTokenAmount(p.token, t.decimals) : '—'}</td></tr>`;
+      return `<tr class="token-row" data-open-token="${esc(t.id)}"><td><a class="token-list-id" href="${href}">${tokenIconHtml(t)}<span>${esc(t.ticker)}</span></a></td><td><a href="${href}">${esc(t.name)}</a></td><td>${copyCaButton(t.id)}</td><td>${esc(formatTokenAmount(t.supply, t.decimals))}</td><td>${p ? coins(p.lmeow) : '—'}</td><td>${p ? formatTokenAmount(p.token, t.decimals) : '—'}</td></tr>`;
     }).join('');
     el('tokenRows').innerHTML = rows || '<tr><td colspan="6">No tokens yet.</td></tr>';
   }
   const options = market.tokens.map((t) => `<option value="${esc(t.id)}">${esc(t.ticker)}</option>`).join('');
+  if (el('mintToken')) {
+    const keepMint = el('mintToken').value;
+    const mintable = market.tokens.filter((t) => t.mintable).map((t) => `<option value="${esc(t.id)}">${esc(t.ticker)}</option>`).join('');
+    el('mintToken').innerHTML = mintable || '<option value="">No mintable token yet</option>';
+    if ([...el('mintToken').options].some((o) => o.value === keepMint)) el('mintToken').value = keepMint;
+  }
+  if (el('airdropAsset')) {
+    const keepAir = el('airdropAsset').value;
+    el('airdropAsset').innerHTML = '<option value="lmeow">LMEOW</option>' + options;
+    if ([...el('airdropAsset').options].some((o) => o.value === keepAir)) el('airdropAsset').value = keepAir;
+  }
+  if (el('claimToken')) {
+    const keepClaim = el('claimToken').value;
+    el('claimToken').innerHTML = options || '<option value="">No token yet</option>';
+    if ([...el('claimToken').options].some((o) => o.value === keepClaim)) el('claimToken').value = keepClaim;
+  }
   for (const id of ['poolToken', 'swapToken']) {
     const select = el(id);
     if (!select) continue;
@@ -884,14 +1155,12 @@ async function reopenWallet(wallet) {
     const live = await api('/api/restore', { mnemonic: wallet.mnemonic });
     wallet.session = live.session;
     wallet.address = live.address;
-    wallet.mnemonic = live.mnemonic || wallet.mnemonic;
     return;
   }
-  if (!wallet.address) return;
-  const live = await api('/api/reopen', { address: wallet.address });
+  if (!wallet.session) return;
+  const live = await api('/api/reopen', { session: wallet.session });
   wallet.session = live.session;
   wallet.address = live.address;
-  wallet.mnemonic = live.mnemonic || '';
 }
 
 function signer(wallet) {
@@ -906,7 +1175,6 @@ async function checkSessions() {
         const live = await api('/api/session', { session: wallet.session, address: wallet.address });
         if (live.session) wallet.session = live.session;
         if (live.address) wallet.address = live.address;
-        if (live.mnemonic) wallet.mnemonic = live.mnemonic;
         continue;
       } catch {
         wallet.session = '';
@@ -1075,7 +1343,6 @@ async function unlock() {
     const live = await api('/api/session', { session: selected.session, address: selected.address });
     if (live.session) selected.session = live.session;
     if (live.address) selected.address = live.address;
-    if (live.mnemonic) selected.mnemonic = live.mnemonic;
     saveWallets();
     await persistOpen();
     return selected;
@@ -1143,6 +1410,21 @@ if (el('walletBtn')) {
     openWalletMenu(menu && menu.hidden);
   };
 }
+if (el('connectExtBtn')) {
+  el('connectExtBtn').onclick = (event) => {
+    event.stopPropagation();
+    chooseWallet('ext');
+  };
+}
+window.addEventListener('lmeow#initialized', () => {
+  renderWalletPick();
+  if (usingExt() && hasExtProvider() && !extAddress) {
+    window.lmeow.request({ method: 'lmeow_accounts' }).then((accounts) => {
+      extAddress = Array.isArray(accounts) && accounts[0] ? String(accounts[0]) : '';
+      return refresh();
+    }).catch(() => {});
+  }
+});
 document.addEventListener('click', (event) => {
   const slot = document.querySelector('.wallet-slot');
   if (slot && !slot.contains(event.target)) openWalletMenu(false);
@@ -1154,6 +1436,20 @@ async function chooseWallet(next) {
     return;
   }
   if (el('walletPick')) el('walletPick').value = next;
+  if (next === 'ext') {
+    state.active = 'ext';
+    saveWallets();
+    showWalletHome();
+    try {
+      await connectExt();
+      await refresh();
+      say('Connected LMEOW Wallet.');
+    } catch (e) {
+      await refresh();
+      say(e.message, true);
+    }
+    return;
+  }
   const nextMine = mineIndex(next);
   if (nextMine >= 0) {
     const vault = myVaults()[nextMine];
@@ -1314,6 +1610,13 @@ if (el('send')) {
     const to = sendTarget();
     const asset = selectedAsset();
     const amountText = plainNumber(el('sendAmount').value);
+    if (usingExt()) {
+      const r = asset.id === 'lmeow'
+        ? await submitExt('send', { to, amount: amountText })
+        : await submitExt('tokenSend', { to, tokenId: asset.id, amount: amountText, decimals: asset.decimals });
+      watch(r.txid, 'Sent ' + asset.ticker + ' in ' + r.txid);
+      return;
+    }
     if (usingMine()) {
       const amount = parseAssetAmount(amountText, asset);
       const r = await submitMine((lib, params, key, acct, fee) => {
@@ -1385,20 +1688,29 @@ if (el('launch')) {
     const name = el('name').value;
     const decimals = TOKEN_DECIMALS;
     const supply = el('supply').value;
-    const rawSupply = rawTokenSupply(supply, decimals);
+    const mintable = Boolean(el('mintable') && el('mintable').checked);
+    const rawSupply = rawTokenSupply(supply, decimals, mintable);
     await imageUploads.tokenImage;
     await imageUploads.tokenBanner;
     const metadata = packTokenMetadata();
+    if (usingExt()) {
+      const r = await submitExt('launch', { ticker, name, decimals, supply, metadata, mintable });
+      watch(r.txid, 'Launched ' + String(ticker).toUpperCase() + ' in ' + r.txid);
+      return;
+    }
     if (usingMine()) {
-      const r = await submitMine((lib, params, key, acct, fee) => lib.signTokenCreate(params, key, {
-        nonce: Number(acct.pendingNonce),
-        ticker: lib.utf8(String(ticker).toUpperCase()),
-        name: lib.utf8(name),
-        decimals,
-        supply: rawSupply,
-        fee,
-        metadata: lib.utf8(metadata),
-      }));
+      const r = await submitMine((lib, params, key, acct, fee) => {
+        const fields = {
+          nonce: Number(acct.pendingNonce),
+          ticker: lib.utf8(String(ticker).toUpperCase()),
+          name: lib.utf8(name),
+          decimals,
+          supply: rawSupply,
+          fee,
+          metadata: lib.utf8(metadata),
+        };
+        return mintable ? lib.signMintableTokenCreate(params, key, fields) : lib.signTokenCreate(params, key, fields);
+      });
       watch(r.txid, 'Launched ' + String(ticker).toUpperCase() + ' in ' + r.txid);
       return;
     }
@@ -1410,12 +1722,14 @@ if (el('launch')) {
       decimals,
       supply,
       metadata,
+      mintable,
     });
     watch(r.txid, 'Launched ' + r.ticker + ' in ' + r.txid);
   }, async () => {
     const ticker = el('ticker').value;
     const name = el('name').value;
-    rawTokenSupply(el('supply').value, TOKEN_DECIMALS);
+    const mintable = Boolean(el('mintable') && el('mintable').checked);
+    rawTokenSupply(el('supply').value, TOKEN_DECIMALS, mintable);
     await imageUploads.tokenImage;
     await imageUploads.tokenBanner;
     packTokenMetadata();
@@ -1423,8 +1737,317 @@ if (el('launch')) {
       ['Token', String(ticker).toUpperCase() + ' · ' + name],
       ['Supply', withCommas(el('supply').value)],
       ['Decimals', String(TOKEN_DECIMALS)],
+      ['Type', mintable ? 'Mintable. Supply can change later' : 'Fixed supply'],
+      ['Split', mintable ? 'Whole starting supply to the issuer' : '95% issuer, 4% holder rewards, 1% treasury'],
+      ['After launch', mintable ? 'Name, image, banner and website stay fixed' : 'Name, supply, image, banner and website stay fixed'],
       ['Network fee', coins(networkFee('launch'))],
       ['Wallet', current().address || ''],
+    ]);
+  }));
+}
+
+if (el('mintable')) {
+  el('mintable').onchange = () => {
+    const on = el('mintable').checked;
+    if (el('supplyZero')) el('supplyZero').hidden = !on;
+    if (!on && el('supply').value === '0') el('supply').value = '1000000';
+    if (el('launchNote')) {
+      el('launchNote').textContent = on
+        ? 'After launch, the name, image, banner and website cannot be changed. Supply can change by mint or burn.'
+        : 'After launch, the name, supply, image, banner and website cannot be changed.';
+    }
+  };
+}
+
+async function mintOrBurn(kind) {
+  const tokenId = el('mintToken').value;
+  const token = market.tokens.find((item) => item.id === tokenId);
+  if (!token || !token.mintable) throw new Error('choose a mintable token');
+  const amount = el('mintAmount').value;
+  const raw = parseTokenAmount(amount, token.decimals);
+  if (raw <= 0n) throw new Error('enter a token amount');
+  const to = kind === 'mint' ? (el('mintTo').value.trim() || current().address) : current().address;
+  if (usingExt()) {
+    const r = await submitExt(kind, kind === 'mint'
+      ? { tokenId, to, amount: raw.toString() }
+      : { tokenId, amount: raw.toString() });
+    watch(r.txid, (kind === 'mint' ? 'Minted ' : 'Burned ') + token.ticker + ' in ' + r.txid);
+    return;
+  }
+  if (usingMine()) {
+    const r = await submitMine((lib, params, key, acct, fee) => {
+      if (kind === 'mint') {
+        return lib.signTokenMint(params, key, {
+          nonce: Number(acct.pendingNonce),
+          to: lib.decodeAddress(params, to),
+          tokenId: lib.fromHex(tokenId),
+          amount: raw,
+          mintId: randomOpId(),
+          fee,
+        });
+      }
+      return lib.signTokenBurn(params, key, {
+        nonce: Number(acct.pendingNonce),
+        tokenId: lib.fromHex(tokenId),
+        amount: raw,
+        burnId: randomOpId(),
+        fee,
+      });
+    });
+    watch(r.txid, (kind === 'mint' ? 'Minted ' : 'Burned ') + token.ticker + ' in ' + r.txid);
+    return;
+  }
+  const wallet = await unlock();
+  const r = await api(kind === 'mint' ? '/api/mint' : '/api/burn', {
+    ...signer(wallet),
+    tokenId,
+    amount,
+    ...(kind === 'mint' ? { to } : {}),
+  });
+  watch(r.txid, (kind === 'mint' ? 'Minted ' : 'Burned ') + token.ticker + ' in ' + r.txid);
+}
+
+if (el('mintBtn')) {
+  el('mintBtn').onclick = () => enqueue(() => withButton('mintBtn', 'Minting…', () => mintOrBurn('mint'), async () => {
+    const token = market.tokens.find((item) => item.id === el('mintToken').value);
+    await confirmTx('Confirm mint', [
+      ['Token', token ? token.ticker : ''],
+      ['Amount', el('mintAmount').value],
+      ['To', el('mintTo').value.trim() || current().address || ''],
+      ['Network fee', coins(networkFee('send'))],
+      ['Wallet', current().address || ''],
+    ]);
+  }));
+}
+
+if (el('burnBtn')) {
+  el('burnBtn').onclick = () => enqueue(() => withButton('burnBtn', 'Burning…', () => mintOrBurn('burn'), async () => {
+    const token = market.tokens.find((item) => item.id === el('mintToken').value);
+    await confirmTx('Confirm burn', [
+      ['Token', token ? token.ticker : ''],
+      ['Amount', el('mintAmount').value],
+      ['Network fee', coins(networkFee('send'))],
+      ['Wallet', current().address || ''],
+    ]);
+  }));
+}
+
+function airdropOutputs(lib, params) {
+  const asset = el('airdropAsset').value;
+  const token = market.tokens.find((item) => item.id === asset);
+  const lines = el('airdropLines').value.split(/\n/).map((line) => line.trim()).filter(Boolean);
+  if (lines.length < 2) throw new Error('enter at least two recipients');
+  return lines.map((line) => {
+    const parts = line.split(/\s+/);
+    if (parts.length !== 2) throw new Error('each airdrop line needs an address and an amount');
+    return {
+      to: lib.decodeAddress(params, parts[0]),
+      amount: asset === 'lmeow' ? parseLmeow(parts[1]) : parseTokenAmount(parts[1], token ? token.decimals : 6),
+    };
+  });
+}
+
+async function sendAirdrop() {
+  const asset = el('airdropAsset').value;
+  const lines = el('airdropLines').value;
+  if (usingExt()) {
+    const lib = await mineLib();
+    const params = lib.getParams(chainNetwork);
+    const outputs = airdropOutputs(lib, params).map((row) => ({ to: lib.encodeAddress(params, row.to), amount: row.amount.toString() }));
+    const r = await submitExt('airdrop', { asset, outputs });
+    watch(r.txid, 'Airdrop sent in ' + r.txid);
+    return;
+  }
+  if (usingMine()) {
+    const r = await submitMine((lib, params, key, acct, fee) => {
+      const outputs = airdropOutputs(lib, params);
+      const fields = { nonce: Number(acct.pendingNonce), outputs, fee };
+      return asset === 'lmeow' ? lib.signLmeowMultiSend(params, key, fields) : lib.signTokenMultiSend(params, key, { ...fields, tokenId: lib.fromHex(asset) });
+    });
+    watch(r.txid, 'Airdrop sent in ' + r.txid);
+    return;
+  }
+  const wallet = await unlock();
+  const r = await api('/api/airdrop', { ...signer(wallet), asset, lines });
+  watch(r.txid, 'Airdrop sent in ' + r.txid);
+}
+
+let solanaOwnerText = '';
+
+function solanaProvider() {
+  const provider = window.phantom?.solana || window.solana;
+  if (!provider || typeof provider.signMessage !== 'function') {
+    throw new Error('Connect a Solana wallet that can sign, such as Phantom.');
+  }
+  return provider;
+}
+
+function showSolanaWallet() {
+  const text = solanaOwnerText ? 'Solana wallet ' + solanaOwnerText : 'No Solana wallet connected.';
+  if (el('solWalletNote')) el('solWalletNote').textContent = text;
+  if (typeof paintBridge === 'function') paintBridge();
+}
+
+async function connectSolanaWallet() {
+  const provider = solanaProvider();
+  const connected = await provider.connect();
+  const key = connected?.publicKey || provider.publicKey;
+  if (!key) throw new Error('The Solana wallet did not share an address.');
+  solanaOwnerText = key.toString();
+  showSolanaWallet();
+  say('Connected Solana wallet ' + solanaOwnerText + '.');
+}
+
+async function signSolanaMessage(message) {
+  const lib = await mineLib();
+  const provider = solanaProvider();
+  if (!provider.publicKey) await connectSolanaWallet();
+  const ownerText = provider.publicKey.toString();
+  solanaOwnerText = ownerText;
+  showSolanaWallet();
+  const signed = await provider.signMessage(message, 'utf8');
+  const signature = signed?.signature || signed;
+  if (!signature || signature.length !== 64) throw new Error('The Solana wallet did not return a signature.');
+  const solanaOwner = lib.decodeSolanaOwner(ownerText);
+  if (!lib.verifySolanaClaim(solanaOwner, message, signature)) throw new Error('The Solana signature did not match this wallet.');
+  return { solanaOwner, solanaSignature: signature };
+}
+
+async function signBindInBrowser(payoutAddress) {
+  const lib = await mineLib();
+  const params = lib.getParams(chainNetwork);
+  const provider = solanaProvider();
+  if (!provider.publicKey) await connectSolanaWallet();
+  const solanaOwner = lib.decodeSolanaOwner(provider.publicKey.toString());
+  const payout = lib.decodeAddress(params, payoutAddress);
+  const message = lib.rewardBindMessage(params, payout, solanaOwner);
+  return signSolanaMessage(message);
+}
+
+async function signClaimInBrowser(tokenId, payoutAddress) {
+  const lib = await mineLib();
+  const params = lib.getParams(chainNetwork);
+  const rewards = await api('/api/rewards?token=' + encodeURIComponent(tokenId));
+  if (rewards.openHeight === null || rewards.openHeight === undefined) throw new Error('the oracle has not published the Legendary snapshot yet');
+  const provider = solanaProvider();
+  if (!provider.publicKey) await connectSolanaWallet();
+  const solanaOwner = lib.decodeSolanaOwner(provider.publicKey.toString());
+  const ownerText = lib.encodeSolanaOwner(solanaOwner);
+  const row = (rewards.holders || []).find((item) => item.owner === ownerText);
+  if (!row) throw new Error('this Solana wallet was not in the Legendary holder snapshot');
+  if (row.claimed) throw new Error('this Solana wallet already claimed that reward');
+  if (!row.lmeow) throw new Error('bind this Solana wallet to a LMEOW address first');
+  if (row.lmeow !== payoutAddress) throw new Error('this reward pays the LMEOW address bound to that Solana wallet');
+  const amount = BigInt(String(row.amount));
+  if (amount <= 0n) throw new Error('this snapshot share rounds to zero');
+  const payout = lib.decodeAddress(params, payoutAddress);
+  const message = lib.rewardClaimMessage(params, lib.fromHex(tokenId), payout, amount, solanaOwner);
+  const signed = await signSolanaMessage(message);
+  return { amount, solanaOwner: signed.solanaOwner, solanaSignature: signed.solanaSignature };
+}
+
+async function bindReward() {
+  if (usingExt()) {
+    const signed = await signBindInBrowser(current().address);
+    const lib = await mineLib();
+    const r = await submitExt('bind', { solanaOwner: lib.toHex(signed.solanaOwner), solanaSignature: lib.toHex(signed.solanaSignature) });
+    watch(r.txid, 'Bound Solana holder to ' + current().address + ' in ' + r.txid);
+    return;
+  }
+  if (usingMine()) {
+    const signed = await signBindInBrowser(current().address);
+    const r = await submitMine((lib, params, key, acct, fee) => lib.signTokenRewardBind(params, key, {
+      nonce: Number(acct.pendingNonce),
+      fee,
+      solanaOwner: signed.solanaOwner,
+      solanaSignature: signed.solanaSignature,
+    }));
+    watch(r.txid, 'Bound Solana holder to ' + current().address + ' in ' + r.txid);
+    return;
+  }
+  const wallet = await unlock();
+  const signed = await signBindInBrowser(wallet.address);
+  const lib = await mineLib();
+  const r = await api('/api/bind', {
+    ...signer(wallet),
+    solanaOwner: lib.toHex(signed.solanaOwner),
+    solanaSignature: lib.toHex(signed.solanaSignature),
+  });
+  watch(r.txid, 'Bound Solana holder to ' + wallet.address + ' in ' + r.txid);
+}
+
+async function claimReward() {
+  const tokenId = el('claimToken').value;
+  if (!tokenId) throw new Error('choose a token');
+  if (usingExt()) {
+    const signed = await signClaimInBrowser(tokenId, current().address);
+    const lib = await mineLib();
+    const r = await submitExt('claim', {
+      tokenId,
+      amount: signed.amount.toString(),
+      solanaOwner: lib.toHex(signed.solanaOwner),
+      solanaSignature: lib.toHex(signed.solanaSignature),
+    });
+    watch(r.txid, 'Reward claimed in ' + r.txid);
+    return;
+  }
+  if (usingMine()) {
+    const signed = await signClaimInBrowser(tokenId, current().address);
+    const r = await submitMine((lib, params, key, acct, fee) => lib.signTokenRewardClaim(params, key, {
+      nonce: Number(acct.pendingNonce),
+      tokenId: lib.fromHex(tokenId),
+      amount: signed.amount,
+      fee,
+      solanaOwner: signed.solanaOwner,
+      solanaSignature: signed.solanaSignature,
+    }));
+    watch(r.txid, 'Reward claimed in ' + r.txid);
+    return;
+  }
+  const wallet = await unlock();
+  const signed = await signClaimInBrowser(tokenId, wallet.address);
+  const lib = await mineLib();
+  const r = await api('/api/claim', {
+    ...signer(wallet),
+    tokenId,
+    solanaOwner: lib.toHex(signed.solanaOwner),
+    solanaSignature: lib.toHex(signed.solanaSignature),
+  });
+  watch(r.txid, 'Reward claimed in ' + r.txid);
+}
+
+if (el('airdropBtn')) {
+  el('airdropBtn').onclick = () => enqueue(() => withButton('airdropBtn', 'Sending airdrop…', sendAirdrop, async () => {
+    await confirmTx('Confirm airdrop', [
+      ['Asset', el('airdropAsset').value === 'lmeow' ? 'LMEOW' : (market.tokens.find((t) => t.id === el('airdropAsset').value) || {}).ticker || ''],
+      ['Recipients', String(el('airdropLines').value.split(/\n/).map((line) => line.trim()).filter(Boolean).length)],
+      ['Network fee', coins(networkFee('send'))],
+      ['Wallet', current().address || ''],
+    ]);
+  }));
+}
+
+if (el('connectSolBtn')) {
+  el('connectSolBtn').onclick = () => enqueue(() => withButton('connectSolBtn', 'Connecting…', connectSolanaWallet));
+}
+
+if (el('bindBtn')) {
+  el('bindBtn').onclick = () => enqueue(() => withButton('bindBtn', 'Binding…', bindReward, async () => {
+    await confirmTx('Confirm LMEOW bind', [
+      ['LMEOW address', current().address || ''],
+      ['Solana wallet', solanaOwnerText || 'Connect the Solana wallet'],
+      ['Network fee', coins(networkFee('send'))],
+    ]);
+  }));
+}
+
+if (el('claimBtn')) {
+  el('claimBtn').onclick = () => enqueue(() => withButton('claimBtn', 'Claiming…', claimReward, async () => {
+    const token = market.tokens.find((item) => item.id === el('claimToken').value);
+    await confirmTx('Confirm reward claim', [
+      ['Token', token ? token.ticker : ''],
+      ['Pays', current().address || ''],
+      ['Network fee', coins(networkFee('send'))],
     ]);
   }));
 }
@@ -1437,6 +2060,15 @@ if (el('addLiq')) {
     const tokenRaw = parseTokenAmount(el('liqToken').value, poolToken ? poolToken.decimals : 0);
     if (tokenRaw <= 0n) throw new Error('enter a token amount');
     const token = tokenRaw.toString();
+    if (usingExt()) {
+      const poolRow = (market.pools || []).find((pool) => pool.tokenId === tokenId);
+      const lib = await mineLib();
+      const pool = poolRow ? { tokenId: lib.fromHex(tokenId), lmeow: BigInt(poolRow.lmeow), token: BigInt(poolRow.token), lpSupply: BigInt(poolRow.lpSupply) } : undefined;
+      const quote = lib.quoteAdd(pool, parseLmeow(lmeow), tokenRaw);
+      const r = await submitExt('liquidity', { tokenId, lmeow, token: tokenRaw.toString(), minLp: quote.lp.toString() });
+      watch(r.txid, 'Pool updated in ' + r.txid);
+      return;
+    }
     if (usingMine()) {
       const poolRow = (market.pools || []).find((pool) => pool.tokenId === tokenId);
       const r = await submitMine((lib, params, key, acct, fee) => {
@@ -1480,6 +2112,11 @@ if (el('removeLiq')) {
   el('removeLiq').onclick = () => enqueue(() => withButton('removeLiq', 'Removing liquidity…', async () => {
     const tokenId = el('poolToken').value;
     const lp = plainNumber(el('removeLp').value);
+    if (usingExt()) {
+      const r = await submitExt('removeLiquidity', { tokenId, lp });
+      watch(r.txid, 'Liquidity removed in ' + r.txid);
+      return;
+    }
     if (usingMine()) {
       const r = await submitMine((lib, params, key, acct, fee) => lib.signRemoveLiquidity(params, key, {
         nonce: Number(acct.pendingNonce),
@@ -1538,6 +2175,342 @@ if (el('removeLpMax')) {
     if (el('removeLp')) el('removeLp').value = row ? withCommas(row.balance) : '0';
   };
 }
+async function refreshClaimNote() {
+  const note = el('claimNote');
+  const tokenId = el('claimToken') && el('claimToken').value;
+  if (!note) return;
+  if (!tokenId) {
+    note.textContent = 'Choose a token to see whether the Legendary snapshot is ready.';
+    return;
+  }
+  try {
+    const rewards = await api('/api/rewards?token=' + encodeURIComponent(tokenId));
+    if (rewards.openHeight !== null && rewards.openHeight !== undefined) {
+      note.textContent = 'Legendary snapshot is ready. Bind the Legendary holder to this LMEOW address, then claim once.';
+    } else if (rewards.graduatedHeight) {
+      note.textContent = 'This token has graduated. Waiting for the Legendary holder snapshot.';
+    } else {
+      note.textContent = 'Holder rewards open after the first pool and the Legendary snapshot.';
+    }
+  } catch {
+    note.textContent = 'This token has no holder-reward vault.';
+  }
+}
+if (el('claimToken')) el('claimToken').onchange = () => refreshClaimNote().catch(() => {});
+
+function usdcToken() {
+  return (market.tokens || []).find((token) => token.ticker === 'USDC' && token.mintable);
+}
+
+let bridgeMoves = [];
+let bridgeInbound = true;
+let bridgeInfo = null;
+let solanaUsdcRaw = 0n;
+
+function shortSol(address) {
+  return address ? address.slice(0, 4) + '…' + address.slice(-4) : 'Select wallet';
+}
+
+function bridgePayRaw() {
+  const token = usdcToken();
+  if (bridgeInbound) return solanaUsdcRaw;
+  return token ? heldRaw(token.id) : 0n;
+}
+
+function paintBridge() {
+  if (!el('bridgeSubmit')) return;
+  const token = usdcToken();
+  const lmeowBal = token ? formatTokenAmount(heldRaw(token.id), token.decimals) : '0';
+  const solBal = formatTokenAmount(solanaUsdcRaw, 6);
+  const payToken = el('bridgePayToken');
+  const recvToken = el('bridgeRecvToken');
+  if (payToken) payToken.textContent = bridgeInbound ? 'USDC · Solana' : 'USDC · LMEOW';
+  if (recvToken) recvToken.textContent = bridgeInbound ? 'USDC · LMEOW' : 'USDC · Solana';
+  if (el('bridgePayBal')) el('bridgePayBal').textContent = bridgeInbound ? solBal : lmeowBal;
+  if (el('bridgeRecvBal')) el('bridgeRecvBal').textContent = bridgeInbound ? lmeowBal : solBal;
+  const from = el('bridgeFromWallet');
+  const to = el('bridgeToWallet');
+  if (from) from.textContent = bridgeInbound ? (solanaOwnerText ? shortSol(solanaOwnerText) : 'Select wallet') : (current().address ? shortAddr(current().address) : 'Select wallet');
+  if (to) to.textContent = bridgeInbound ? (current().address ? shortAddr(current().address) : 'Select wallet') : (solanaOwnerText ? shortSol(solanaOwnerText) : 'Select wallet');
+  if (el('bridgeOut') && el('bridgeAmount')) el('bridgeOut').value = el('bridgeAmount').value || '0';
+  const submit = el('bridgeSubmit');
+  if (submit && !submit.disabled) {
+    if (bridgeInbound && !solanaOwnerText) submit.textContent = 'Connect Solana wallet';
+    else if (!bridgeInbound && !current().address) submit.textContent = 'Connect LMEOW wallet';
+    else if (bridgeInbound && !current().address) submit.textContent = 'Connect LMEOW wallet';
+    else if (!bridgeInbound && !solanaOwnerText) submit.textContent = 'Connect Solana wallet';
+    else submit.textContent = 'Bridge USDC';
+  }
+  if (el('bridgeFaucetBtn')) el('bridgeFaucetBtn').hidden = !(bridgeInfo && bridgeInfo.localUsdc && solanaOwnerText);
+}
+
+async function refreshSolanaBalance() {
+  if (!solanaOwnerText) {
+    solanaUsdcRaw = 0n;
+    return;
+  }
+  try {
+    const bal = await api('/api/bridge/balance?owner=' + encodeURIComponent(solanaOwnerText));
+    solanaUsdcRaw = BigInt(bal.amount || '0');
+  } catch {
+    solanaUsdcRaw = 0n;
+  }
+}
+
+function renderBridgeMoves() {
+  const rows = el('bridgeConfirmRows');
+  const note = el('bridgeConfirmNote');
+  if (!rows) return;
+  if (!bridgeMoves.length) {
+    rows.innerHTML = '<tr><td colspan="4">No pending bridge moves.</td></tr>';
+    if (note) note.textContent = 'No bridge move is waiting.';
+    return;
+  }
+  rows.innerHTML = bridgeMoves.map((row) => `<tr><td>${esc(row.kind)}</td><td class="mono">${esc(row.id)}</td><td>${esc(row.confirmations)} / ${esc(row.needed)}</td><td>${esc(row.status)}</td></tr>`).join('');
+  if (note) note.textContent = 'A deposit mints after 32 Solana confirmations. A withdrawal releases after 11 LMEOW confirmations.';
+}
+
+async function refreshBridgeNote() {
+  const note = el('bridgeNote');
+  if (!note) return;
+  try {
+    const bridge = await api('/api/bridge');
+    bridgeInfo = bridge;
+    note.textContent = bridge.mintable
+      ? 'USDC supply on LMEOW is ' + formatTokenAmount(bridge.supply, 6) + '.'
+      : 'USDC is not launched on this chain yet. The bridge mints it after a Solana deposit.';
+    if (el('bridgeVaultNote')) {
+      el('bridgeVaultNote').textContent = bridge.programId && bridge.vaultAta
+        ? 'Deposits go through program ' + bridge.programId + ' into vault account ' + bridge.vaultAta + '. The program records ' + bridge.memo + '.'
+        : bridge.vaultOwner
+          ? 'Send USDC to vault ' + bridge.vaultOwner + (bridge.vaultAta ? ' account ' + bridge.vaultAta : '') + '. Memo: ' + bridge.memo
+          : 'The Solana vault is not configured yet. Deposits wait until that vault exists.';
+    }
+    const pending = [];
+    for (const row of bridge.pendingDeposits || []) {
+      pending.push({ kind: 'in', id: row.signature, confirmations: row.confirmations, needed: row.needed, status: row.status });
+    }
+    for (const row of bridge.pendingWithdrawals || []) {
+      pending.push({ kind: 'out', id: row.lmeowTx, confirmations: row.confirmations, needed: row.needed, status: row.status });
+    }
+    for (const row of bridgeMoves) {
+      if (!pending.some((item) => item.id === row.id)) pending.push(row);
+    }
+    bridgeMoves = pending;
+    renderBridgeMoves();
+    await refreshSolanaBalance();
+    paintBridge();
+  } catch {
+    const token = usdcToken();
+    note.textContent = token
+      ? 'USDC is on this chain. Burn it to name the Solana wallet that should receive the withdrawal.'
+      : 'USDC is not launched on this chain yet. The bridge mints it after a Solana deposit.';
+  }
+}
+
+async function trackSolanaDeposit(signature) {
+  for (let i = 0; i < 90; i++) {
+    const view = await api('/api/bridge/solana-tx?signature=' + encodeURIComponent(signature));
+    bridgeMoves = bridgeMoves.filter((row) => row.id !== signature).concat([{
+      kind: 'in',
+      id: signature,
+      confirmations: view.confirmations,
+      needed: view.needed,
+      status: view.status,
+    }]);
+    renderBridgeMoves();
+    if (view.ready) {
+      say('Solana deposit finalized. The bridge mints USDC after that confirmation.');
+      return;
+    }
+    if (view.status === 'failed') throw new Error('the Solana deposit failed');
+    await sleep(2000);
+  }
+  throw new Error('still waiting for Solana to finalize the deposit');
+}
+
+async function trackLmeowBurn(txid) {
+  for (let i = 0; i < 180; i++) {
+    const view = await api('/api/bridge/lmeow-tx/' + txid);
+    bridgeMoves = bridgeMoves.filter((row) => row.id !== txid).concat([{
+      kind: 'out',
+      id: txid,
+      confirmations: view.confirmations,
+      needed: view.needed,
+      status: view.status,
+    }]);
+    renderBridgeMoves();
+    if (view.ready) {
+      say('LMEOW burn confirmed. The bridge can release USDC on Solana.');
+      return;
+    }
+    await sleep(2000);
+  }
+  throw new Error('still waiting for LMEOW confirmations');
+}
+
+function signedTransactionText(signed) {
+  if (!signed) return '';
+  if (typeof signed === 'string') return signed;
+  if (typeof signed.transaction === 'string') return signed.transaction;
+  if (typeof signed.serialize === 'function') {
+    const raw = signed.serialize();
+    const bytes = raw instanceof Uint8Array ? raw : Uint8Array.from(raw);
+    let text = '';
+    for (const byte of bytes) text += String.fromCharCode(byte);
+    return btoa(text);
+  }
+  return '';
+}
+
+async function signSolanaTransaction(unsigned) {
+  const provider = solanaProvider();
+  if (!provider.publicKey) await connectSolanaWallet();
+  if (typeof provider.request === 'function') {
+    const signed = await provider.request({ method: 'signTransaction', params: { message: unsigned } });
+    const text = signedTransactionText(signed);
+    if (text && text !== unsigned) return { encoding: typeof signed === 'string' || typeof signed?.transaction === 'string' ? 'base58' : 'base64', transaction: text };
+  }
+  throw new Error('This Solana wallet cannot sign the deposit.');
+}
+
+async function bridgeIn() {
+  const token = usdcToken();
+  if (!token) throw new Error('USDC is not launched on this chain yet');
+  if (!current().address) throw new Error('Connect the LMEOW wallet that should receive the USDC.');
+  if (!solanaOwnerText) await connectSolanaWallet();
+  const built = await api('/api/bridge/deposit', {
+    solanaOwner: solanaOwnerText,
+    lmeowAddress: current().address,
+    amount: el('bridgeAmount').value,
+  });
+  const signed = await signSolanaTransaction(built.transaction);
+  const sent = await api('/api/bridge/submit', { transaction: signed.transaction, encoding: signed.encoding });
+  if (!sent.signature) throw new Error('The Solana wallet did not return a deposit signature.');
+  say('Deposit sent. Waiting for Solana confirmations.');
+  await trackSolanaDeposit(String(sent.signature));
+  await refreshSolanaBalance();
+  paintBridge();
+}
+
+async function bridgeOut() {
+  const token = usdcToken();
+  if (!token) throw new Error('USDC is not launched on this chain yet');
+  if (!current().address) throw new Error('Connect the LMEOW wallet that holds the USDC.');
+  if (!solanaOwnerText) await connectSolanaWallet();
+  const lib = await mineLib();
+  const owner = lib.decodeSolanaOwner(solanaOwnerText);
+  const raw = parseTokenAmount(el('bridgeAmount').value, token.decimals);
+  if (raw <= 0n) throw new Error('enter a USDC amount');
+  const burnId = new Uint8Array(64);
+  burnId.set(owner, 0);
+  crypto.getRandomValues(burnId.subarray(32));
+  const burnHex = lib.toHex(burnId);
+  let txid = '';
+  if (usingExt() || hasExtProvider()) {
+    const r = await submitExt('burn', { tokenId: token.id, amount: raw.toString(), burnId: burnHex });
+    txid = r.txid;
+  } else if (usingMine()) {
+    const r = await submitMine((lib2, params, key, acct, fee) => lib2.signTokenBurn(params, key, {
+      nonce: Number(acct.pendingNonce),
+      tokenId: lib2.fromHex(token.id),
+      amount: raw,
+      burnId,
+      fee,
+    }));
+    txid = r.txid;
+  } else {
+    const wallet = await unlock();
+    const r = await api('/api/burn', {
+      ...signer(wallet),
+      tokenId: token.id,
+      amount: el('bridgeAmount').value,
+      burnId: burnHex,
+    });
+    txid = r.txid;
+  }
+  say('USDC burned. Waiting for LMEOW confirmations.');
+  await trackLmeowBurn(txid);
+}
+
+async function connectBridgeSide(side) {
+  const solanaSide = side === 'from' ? bridgeInbound : !bridgeInbound;
+  if (solanaSide) await connectSolanaWallet();
+  else openWalletMenu(true);
+  paintBridge();
+}
+
+async function runBridge() {
+  if (bridgeInbound) {
+    if (!solanaOwnerText) {
+      await connectSolanaWallet();
+      return;
+    }
+    if (!current().address) {
+      openWalletMenu(true);
+      say('Connect the LMEOW wallet that should receive the USDC.');
+      return;
+    }
+    await bridgeIn();
+    return;
+  }
+  if (!current().address) {
+    openWalletMenu(true);
+    say('Connect the LMEOW wallet that holds the USDC.');
+    return;
+  }
+  if (!solanaOwnerText) {
+    await connectSolanaWallet();
+    return;
+  }
+  await bridgeOut();
+}
+
+if (el('bridgeFromWallet')) el('bridgeFromWallet').onclick = () => enqueue(() => connectBridgeSide('from').catch((e) => say(e.message, true)));
+if (el('bridgeToWallet')) el('bridgeToWallet').onclick = () => enqueue(() => connectBridgeSide('to').catch((e) => say(e.message, true)));
+if (el('bridgeFlip')) {
+  el('bridgeFlip').onclick = () => {
+    bridgeInbound = !bridgeInbound;
+    paintBridge();
+  };
+}
+if (el('bridgeAmount')) {
+  el('bridgeAmount').oninput = () => {
+    if (el('bridgeOut')) el('bridgeOut').value = el('bridgeAmount').value || '0';
+  };
+}
+if (el('bridgeMax')) {
+  el('bridgeMax').onclick = () => {
+    const token = usdcToken();
+    const raw = bridgePayRaw();
+    if (el('bridgeAmount')) el('bridgeAmount').value = formatTokenAmount(raw, token ? token.decimals : 6);
+    if (el('bridgeOut')) el('bridgeOut').value = el('bridgeAmount').value;
+  };
+}
+if (el('bridgeFaucetBtn')) {
+  el('bridgeFaucetBtn').onclick = () => enqueue(() => withButton('bridgeFaucetBtn', 'Sending test USDC…', async () => {
+    if (!solanaOwnerText) await connectSolanaWallet();
+    await api('/api/bridge/faucet', { solanaOwner: solanaOwnerText });
+    await refreshSolanaBalance();
+    paintBridge();
+    say('Test USDC sent to the Solana wallet.');
+  }));
+}
+if (el('bridgeSubmit')) {
+  el('bridgeSubmit').onclick = () => enqueue(() => withButton('bridgeSubmit', bridgeInbound ? 'Bridging to LMEOW…' : 'Bridging to Solana…', runBridge, async () => {
+    const needsConnect = (bridgeInbound && (!solanaOwnerText || !current().address)) || (!bridgeInbound && (!current().address || !solanaOwnerText));
+    if (needsConnect) return;
+    await confirmTx(bridgeInbound ? 'Confirm bridge to LMEOW' : 'Confirm bridge to Solana', [
+      ['Sell', el('bridgeAmount').value + ' USDC on ' + (bridgeInbound ? 'Solana' : 'LMEOW')],
+      ['Buy', el('bridgeAmount').value + ' USDC on ' + (bridgeInbound ? 'LMEOW' : 'Solana')],
+      ['Solana wallet', solanaOwnerText || 'Connect the Solana wallet'],
+      ['LMEOW wallet', current().address || 'Connect the LMEOW wallet'],
+      ['Wait for', bridgeInbound ? '32 Solana confirmations' : '11 LMEOW confirmations'],
+    ]);
+  }));
+}
+refreshBridgeNote().catch(() => {});
+paintBridge();
 if (el('swapAmount')) el('swapAmount').oninput = () => updateSwapQuote();
 if (el('swapToken')) el('swapToken').onchange = () => updateSwapQuote();
 if (el('poolToken')) el('poolToken').onchange = () => refresh().catch(() => {});
@@ -1553,7 +2526,7 @@ if (el('swap')) {
   el('swap').onclick = () => {
     if (!current().address) {
       openWalletMenu(true);
-      say('Connect wallet');
+      say(hasExtProvider() ? 'Connect LMEOW Wallet' : 'Connect wallet');
       event.stopPropagation();
       return;
     }
@@ -1567,6 +2540,13 @@ if (el('swap')) {
       const out = pool && amount > 0n
         ? (side === 0 ? quoteOut(amount, BigInt(pool.lmeow), BigInt(pool.token)) : quoteOut(amount, BigInt(pool.token), BigInt(pool.lmeow)))
         : 0n;
+      if (usingExt()) {
+        if (!pool) throw new Error('this token has no pool yet');
+        if (amount <= 0n) throw new Error(side === 0 ? 'enter a LMEOW amount' : 'enter a whole token amount');
+        const r = await submitExt('swap', { tokenId, side, amount: amount.toString(), minOut: ((out * 99n) / 100n).toString() });
+        watch(r.txid, 'Swap mined, out ' + (side === 0 ? formatTokenAmount(out, token ? token.decimals : 0) : withCommas((Number(out) / 1e8).toFixed(4))));
+        return;
+      }
       if (usingMine()) {
         if (!pool) throw new Error('this token has no pool yet');
         if (amount <= 0n) throw new Error(side === 0 ? 'enter a LMEOW amount' : 'enter a whole token amount');
@@ -1615,27 +2595,43 @@ for (const link of document.querySelectorAll('[data-tab-link]')) {
   link.addEventListener('click', () => saveWallets());
 }
 checkSessions().then(async () => {
-  if (!usingMine() && current().address && !current().session) {
+  if (!usingMine() && !usingExt() && current().address && !current().session) {
     try { await unlock(); } catch { /* refresh still shows the selected wallet */ }
   }
   if (usingMine()) await restoreMineSession();
+  if (hasExtProvider() && (typeof state.active === 'number' || (!current().address && !usingMine()))) {
+    state.active = 'ext';
+    saveWallets();
+  }
+  if (usingExt() && hasExtProvider()) {
+    try {
+      const accounts = await window.lmeow.request({ method: 'lmeow_accounts' });
+      extAddress = Array.isArray(accounts) && accounts[0] ? String(accounts[0]) : '';
+    } catch { extAddress = ''; }
+  }
   await refresh();
   const wallet = current();
-  if (wallet.mine) say(wallet.address ? (mineKey ? 'My wallet is unlocked.' : 'My wallet is selected. Unlock it with the password to sign.') : 'Create My wallet on the Wallet page first.');
+  if (wallet.ext) say(wallet.address ? 'Connected LMEOW Wallet.' : 'Connect LMEOW Wallet to use this page.');
+  else if (wallet.mine) say(wallet.address ? (mineKey ? 'My wallet is unlocked.' : 'My wallet is selected. Unlock it with the password to sign.') : 'Create My wallet on the Wallet page first.');
   else if (wallet.session) say('Connected ' + testName(state.active) + '.');
   else if (wallet.address) say(testName(state.active) + ' could not be opened. Create a new test wallet.', true);
   else say('Connect wallet to launch, swap, or add liquidity.');
   if (wallet.mnemonic) showWords();
 }).catch((e) => say(e.message, true));
 setInterval(() => {
-  const work = usingMine() ? Promise.resolve() : checkSessions();
+  const work = usingMine() || usingExt() ? Promise.resolve() : checkSessions();
   work.then(() => refresh()).catch(() => {});
 }, 4000);
 for (const ev of ['click', 'keydown', 'mousemove']) {
   document.addEventListener(ev, () => touchMineSession(), { passive: true });
 }
+bindCropModal();
 bindImagePick('tokenImage', 'Choose an image');
 bindImagePick('tokenBanner', 'Choose a banner');
+document.addEventListener('error', (event) => {
+  const img = event.target;
+  if (img instanceof HTMLImageElement && img.classList.contains('token-icon')) img.remove();
+}, true);
 
 window.addEventListener('lmeow-wallet-changed', () => {
   state.active = 'mine';

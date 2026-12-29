@@ -86,9 +86,10 @@ export interface BackupReleaseTx {
 
 // Type 5: launch a token. Everyday era. Shows the everyday key like a type 0.
 // The whole supply is minted to the issuer. `to` is the issuer. `amount` is the supply.
+// Type 12 is the same launch for a mintable token. It also names the mint authority.
 export interface TokenCreateTx {
   version: 1;
-  type: 5 | 11;
+  type: 5 | 11 | 12;
   nonce: number;
   fromPubKey: Bytes;
   fromBackupHash: Bytes;
@@ -98,8 +99,10 @@ export interface TokenCreateTx {
   ticker: Bytes;
   name: Bytes;
   decimals: number;
-  // Empty on a type 5 launch. Type 11 stores this on the token.
+  // Empty on a type 5 launch. Type 11 and type 12 store this on the token.
   metadata: Bytes;
+  // Empty unless this is a type 12 mintable launch.
+  mintAuthority?: Bytes;
   signature: Bytes;
 }
 
@@ -181,6 +184,150 @@ export interface RemoveLiquidityTx {
   signature: Bytes;
 }
 
+// Type 13: mint a mintable token. Signed by the mint authority. `to` is the recipient.
+// `amount` is the minted token amount. `mintId` is 64 bytes and cannot be reused.
+export interface TokenMintTx {
+  version: 1;
+  type: 13;
+  nonce: number;
+  fromPubKey: Bytes;
+  fromBackupHash: Bytes;
+  to: Bytes;
+  amount: bigint;
+  fee: bigint;
+  tokenId: Bytes;
+  mintId: Bytes;
+  signature: Bytes;
+}
+
+// Type 14: burn a mintable token the sender holds. `to` is the sender.
+// `amount` is the burned token amount. `burnId` is 64 bytes and cannot be reused.
+export interface TokenBurnTx {
+  version: 1;
+  type: 14;
+  nonce: number;
+  fromPubKey: Bytes;
+  fromBackupHash: Bytes;
+  to: Bytes;
+  amount: bigint;
+  fee: bigint;
+  tokenId: Bytes;
+  burnId: Bytes;
+  signature: Bytes;
+}
+
+export interface MultiSendOutput {
+  to: Bytes;
+  amount: bigint;
+}
+
+// Type 15: one LMEOW send to many addresses. `to` is the first recipient.
+// `amount` is the sum of the outputs.
+export interface LmeowMultiSendTx {
+  version: 1;
+  type: 15;
+  nonce: number;
+  fromPubKey: Bytes;
+  fromBackupHash: Bytes;
+  to: Bytes;
+  amount: bigint;
+  fee: bigint;
+  outputs: MultiSendOutput[];
+  signature: Bytes;
+}
+
+// Type 16: one token send to many addresses. `to` is the first recipient.
+// `amount` is the sum of the outputs.
+export interface TokenMultiSendTx {
+  version: 1;
+  type: 16;
+  nonce: number;
+  fromPubKey: Bytes;
+  fromBackupHash: Bytes;
+  to: Bytes;
+  amount: bigint;
+  fee: bigint;
+  tokenId: Bytes;
+  outputs: MultiSendOutput[];
+  signature: Bytes;
+}
+
+// Type 17: claim a frozen holder reward. `to` is the sender. `amount` must equal the entitlement.
+export interface TokenRewardClaimTx {
+  version: 1;
+  type: 17;
+  nonce: number;
+  fromPubKey: Bytes;
+  fromBackupHash: Bytes;
+  to: Bytes;
+  amount: bigint;
+  fee: bigint;
+  tokenId: Bytes;
+  // Solana LMEOW holder that the oracle snapshot named.
+  solanaOwner: Bytes;
+  solanaSignature: Bytes;
+  signature: Bytes;
+}
+
+export interface RewardSnapshotHolder {
+  owner: Bytes;
+  platformBalance: bigint;
+}
+
+export interface TokenRewardSnapshotTx {
+  version: 1;
+  type: 18;
+  nonce: number;
+  fromPubKey: Bytes;
+  fromBackupHash: Bytes;
+  to: Bytes;
+  amount: bigint;
+  fee: bigint;
+  tokenId: Bytes;
+  slot: bigint;
+  supply: bigint;
+  holders: RewardSnapshotHolder[];
+  signature: Bytes;
+}
+
+// Type 19: bind a Solana Legendary holder to one LMEOW address. `to` is the sender.
+export interface TokenRewardBindTx {
+  version: 1;
+  type: 19;
+  nonce: number;
+  fromPubKey: Bytes;
+  fromBackupHash: Bytes;
+  to: Bytes;
+  amount: bigint;
+  fee: bigint;
+  solanaOwner: Bytes;
+  solanaSignature: Bytes;
+  signature: Bytes;
+}
+
+export interface RewardBind {
+  solanaOwner: Bytes;
+  lmeow: Bytes;
+}
+
+export interface RewardHolder {
+  // 32-byte Solana owner from the oracle snapshot.
+  address: Bytes;
+  platformBalance: bigint;
+  amount: bigint;
+  claimed: boolean;
+}
+
+export interface RewardBook {
+  tokenId: Bytes;
+  remaining: bigint;
+  graduatedHeight: number | null;
+  openHeight: number | null;
+  eligibleTotal: bigint;
+  vaultAtOpen: bigint;
+  holders: RewardHolder[];
+}
+
 export type Tx =
   | TransferTx
   | ReserveReleaseTx
@@ -192,7 +339,14 @@ export type Tx =
   | KnownKeyTokenTransferTx
   | PoolLiquidityTx
   | SwapTx
-  | RemoveLiquidityTx;
+  | RemoveLiquidityTx
+  | TokenMintTx
+  | TokenBurnTx
+  | LmeowMultiSendTx
+  | TokenMultiSendTx
+  | TokenRewardClaimTx
+  | TokenRewardSnapshotTx
+  | TokenRewardBindTx;
 
 export interface Pool {
   tokenId: Bytes;
@@ -210,6 +364,10 @@ export interface Token {
   supply: bigint;
   createdHeight: number;
   metadata: Bytes;
+  // False for an ordinary launch. True when the token was launched as type 12.
+  mintable: boolean;
+  // The address that may mint. Empty when the token is not mintable.
+  mintAuthority: Bytes;
 }
 
 export interface BlockHeader {
@@ -263,6 +421,14 @@ export interface StateReader {
   getTokenBalance?(addressHash: Bytes, tokenId: Bytes): bigint;
   getPool?(tokenId: Bytes): Pool | undefined;
   getLpBalance?(addressHash: Bytes, tokenId: Bytes): bigint;
+  // Mint and burn ids of mintable tokens. Separate from LMEOW reserve burn ids.
+  hasTokenMint?(mintId: Bytes): boolean;
+  hasTokenBurn?(burnId: Bytes): boolean;
+  getReward?(tokenId: Bytes): RewardBook | undefined;
+  getBind?(solanaOwner: Bytes): Bytes | undefined;
+  getBindByLmeow?(lmeow: Bytes): Bytes | undefined;
+  listAccounts?(): { address: Bytes; balance: bigint }[];
+  listPools?(): Pool[];
 }
 
 // Everything a block changes. Keys are lowercase hex.
@@ -272,6 +438,11 @@ export interface StateDelta {
   // Keys this block stored in the registry, address hash hex to public key. Undoing the block deletes exactly these.
   keys: Map<string, Bytes>;
   tokens: Map<string, Token>;
+  tokenMints: string[];
+  tokenBurns: string[];
+  rewards: Map<string, RewardBook>;
+  // Solana owner hex to the bound LMEOW address after this block. undefined means the bind was removed.
+  binds: Map<string, Bytes | undefined>;
   // `${addressHex}:${tokenIdHex}` to the balance after this block.
   tokenBalances: Map<string, bigint>;
   // Pool after this block. undefined means the pool was emptied and removed.

@@ -19,3 +19,15 @@ pool.json
 explorer.json
 settings.json
 .env
+*.env
+
+# Solana program build output and keypairs
+solana/**/target/
+**/*-keypair.json
+solana-vault.json
+solana-deployer.json
+
+# Android build output and the local SDK path
+android/.gradle/
+android/**/build/
+android/local.properties

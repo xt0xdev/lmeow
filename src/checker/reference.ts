@@ -5,7 +5,7 @@
 // Protocol 2 (a switch height): the block reader and the header rule are this file's own copy of
 // the rule (readBlock, judgeHeader, guardDifficulty), written from docs/design/MERGED_MINING_WP3_ORDER.md
 // and tested against src/core. They call only the node's hash, work, proof and base difficulty functions.
-import type { Account, Block, BlockHeader, Bytes, Params, Pool, StateDelta, StateReader, Token, Tx } from '../core/index.ts';
+import type { Account, Block, BlockHeader, Bytes, Params, Pool, RewardBook, StateDelta, StateReader, Token, Tx } from '../core/index.ts';
 import {
   ConsensusError,
   GUARD_GRACE_T,
@@ -21,10 +21,13 @@ import {
   checkAuxSwitchHeight,
   equal,
   founderKeys,
+  fromHex,
   genesisBlock,
   genesisState,
   isBackupTx,
   isDexTx,
+  isLmeowMultiSend,
+  isMultiSend,
   isPoolLiquidity,
   isRelease,
   isRemoveLiquidity,
@@ -50,6 +53,8 @@ import {
   readTx,
   tagged,
   toHex,
+  txOutputs,
+  txRecipients,
   txSender,
   txSigningHash,
   validateBlockBody,
@@ -195,7 +200,11 @@ interface Undo {
   accounts: Map<string, Account | undefined>;
   keys: string[];
   burns: string[];
-  tokens: string[];
+  tokens: Map<string, Token | undefined>;
+  tokenMints: string[];
+  tokenBurns: string[];
+  rewards: Map<string, RewardBook | undefined>;
+  binds: Map<string, Bytes | undefined>;
   tokenBalances: Map<string, bigint | undefined>;
   pools: Map<string, Pool | undefined>;
   lpBalances: Map<string, bigint | undefined>;
@@ -250,6 +259,10 @@ export class Reference {
   private readonly keys = new Map<string, Bytes>();
   private readonly burns = new Set<string>();
   private readonly tokens = new Map<string, Token>();
+  private readonly tokenMints = new Set<string>();
+  private readonly tokenBurns = new Set<string>();
+  private readonly rewards = new Map<string, RewardBook>();
+  private readonly binds = new Map<string, Bytes>();
   private readonly tickers = new Map<string, string>();
   private readonly tokenBalances = new Map<string, bigint>();
   private readonly pools = new Map<string, Pool>();
@@ -339,6 +352,16 @@ export class Reference {
       getTokenBalance: (a, id) => this.tokenBalances.get(`${toHex(a)}:${toHex(id)}`) ?? 0n,
       getPool: (id) => this.pools.get(toHex(id)),
       getLpBalance: (a, id) => this.lpBalances.get(`${toHex(a)}:${toHex(id)}`) ?? 0n,
+      hasTokenMint: (id) => this.tokenMints.has(toHex(id)),
+      hasTokenBurn: (id) => this.tokenBurns.has(toHex(id)),
+      getReward: (id) => this.rewards.get(toHex(id)),
+      getBind: (owner) => this.binds.get(toHex(owner)),
+      getBindByLmeow: (lmeow) => {
+        for (const [owner, bound] of this.binds) if (equal(bound, lmeow)) return fromHex(owner);
+        return undefined;
+      },
+      listAccounts: () => [...this.accounts.entries()].map(([hex, acct]) => ({ address: fromHex(hex), balance: acct.balance })),
+      listPools: () => [...this.pools.values()],
     };
   }
 
@@ -349,7 +372,7 @@ export class Reference {
     const out: PrepareEntry[] = [];
     for (const tx of block.txs) {
       let key: Bytes | null;
-      if (tx.type === 0 || tx.type === 1 || tx.type === 5 || tx.type === 6 || tx.type === 8 || tx.type === 9 || tx.type === 10 || tx.type === 11) key = tx.fromPubKey;
+      if (tx.type === 0 || tx.type === 1 || tx.type === 5 || tx.type === 6 || tx.type === 8 || tx.type === 9 || tx.type === 10 || tx.type === 11 || tx.type === 12 || tx.type === 13 || tx.type === 14 || tx.type === 15 || tx.type === 16 || tx.type === 17 || tx.type === 18 || tx.type === 19) key = tx.fromPubKey;
       else if (tx.type === 3 || tx.type === 4) key = tx.fromBackupPubKey;
       else if (tx.type === 2 || tx.type === 7) {
         const h = toHex(tx.from);
@@ -616,10 +639,18 @@ export class Reference {
           credit = 0n;
         }
       }
-      const to = get(tx.to) + credit;
-      bal.set(toHex(tx.to), to);
+      if (isLmeowMultiSend(tx)) {
+        for (const out of txOutputs(tx)) {
+          const next = get(out.to) + out.amount;
+          bal.set(toHex(out.to), next);
+          if (next > U64_MAX) over = true;
+        }
+      } else {
+        const to = get(tx.to) + credit;
+        bal.set(toHex(tx.to), to);
+        if (to > U64_MAX) over = true;
+      }
       fees += fee;
-      if (to > U64_MAX) over = true;
     }
     if (withMiner && delta) {
       const add = delta.subsidy + delta.fees;
@@ -637,7 +668,7 @@ export class Reference {
   }
 
   private commit(block: Block, delta: StateDelta): Answer {
-    const undo: Undo = { accounts: new Map(), keys: [], burns: [], tokens: [], tokenBalances: new Map(), pools: new Map(), lpBalances: new Map() };
+    const undo: Undo = { accounts: new Map(), keys: [], burns: [], tokens: new Map(), tokenMints: [], tokenBurns: [], rewards: new Map(), binds: new Map(), tokenBalances: new Map(), pools: new Map(), lpBalances: new Map() };
     for (const [k, v] of delta.accounts) {
       if (!undo.accounts.has(k)) undo.accounts.set(k, this.accounts.get(k));
       this.accounts.set(k, v);
@@ -653,9 +684,28 @@ export class Reference {
       undo.burns.push(b);
     }
     for (const [k, token] of delta.tokens) {
+      if (!undo.tokens.has(k)) undo.tokens.set(k, this.tokens.get(k));
       this.tokens.set(k, token);
       this.tickers.set(Buffer.from(token.ticker).toString('utf8'), k);
-      undo.tokens.push(k);
+    }
+    for (const id of delta.tokenMints) {
+      if (this.tokenMints.has(id)) throw new Error('the node used a mint id twice');
+      this.tokenMints.add(id);
+      undo.tokenMints.push(id);
+    }
+    for (const id of delta.tokenBurns) {
+      if (this.tokenBurns.has(id)) throw new Error('the node used a token burn id twice');
+      this.tokenBurns.add(id);
+      undo.tokenBurns.push(id);
+    }
+    for (const [k, book] of delta.rewards) {
+      if (!undo.rewards.has(k)) undo.rewards.set(k, this.rewards.get(k));
+      this.rewards.set(k, book);
+    }
+    for (const [k, lmeow] of delta.binds) {
+      if (!undo.binds.has(k)) undo.binds.set(k, this.binds.get(k));
+      if (lmeow) this.binds.set(k, lmeow);
+      else this.binds.delete(k);
     }
     for (const [k, balance] of delta.tokenBalances) {
       if (!undo.tokenBalances.has(k)) undo.tokenBalances.set(k, this.tokenBalances.get(k));
@@ -685,7 +735,7 @@ export class Reference {
     );
     const id = blockId(block.header);
     const added: string[] = [];
-    for (const a of [...block.txs.flatMap((tx) => [txSender(tx), tx.to]), block.header.miner]) {
+    for (const a of [...block.txs.flatMap((tx) => [txSender(tx), ...txRecipients(tx)]), block.header.miner]) {
       const h = toHex(a);
       if (!this.counted.has(h)) {
         this.counted.add(h);
@@ -707,10 +757,24 @@ export class Reference {
     }
     for (const k of u.keys) this.keys.delete(k);
     for (const b of u.burns) this.burns.delete(b);
-    for (const k of u.tokens) {
+    for (const [k, prev] of u.tokens) {
       const token = this.tokens.get(k);
-      if (token) this.tickers.delete(Buffer.from(token.ticker).toString('utf8'));
-      this.tokens.delete(k);
+      if (prev === undefined) {
+        if (token) this.tickers.delete(Buffer.from(token.ticker).toString('utf8'));
+        this.tokens.delete(k);
+      } else {
+        this.tokens.set(k, prev);
+      }
+    }
+    for (const id of u.tokenMints) this.tokenMints.delete(id);
+    for (const id of u.tokenBurns) this.tokenBurns.delete(id);
+    for (const [k, prev] of u.rewards) {
+      if (prev === undefined) this.rewards.delete(k);
+      else this.rewards.set(k, prev);
+    }
+    for (const [k, prev] of u.binds) {
+      if (prev === undefined) this.binds.delete(k);
+      else this.binds.set(k, prev);
     }
     for (const [k, v] of u.tokenBalances) {
       if (v === undefined) this.tokenBalances.delete(k);

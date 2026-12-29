@@ -1,9 +1,8 @@
-// Starts a local LMEOW test network for a VM: one node, one miner, and the launchpad.
+// Starts a local LMEOW test network for a VM: one node, one miner, the launchpad, and the Solana oracle.
 // Usage: node scripts/testnet/start.ts
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
-import { networkInterfaces } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { encodeAddress, getParams, keyFromMnemonic, newMnemonic } from '../../src/core/index.ts';
@@ -53,19 +52,8 @@ async function getJson(path: string): Promise<Record<string, unknown>> {
   return (await r.json()) as Record<string, unknown>;
 }
 
-function lanUrls(): string[] {
-  const urls: string[] = [];
-  for (const list of Object.values(networkInterfaces())) {
-    for (const addr of list ?? []) {
-      if (addr.family === 'IPv4' && !addr.internal) urls.push(`http://${addr.address}:${LAUNCHPAD}`);
-    }
-  }
-  return urls;
-}
-
 function printLaunchpadUrls(): void {
   console.log(`Open the launchpad at http://127.0.0.1:${LAUNCHPAD}`);
-  for (const url of lanUrls()) console.log(`From another computer on this network: ${url}`);
 }
 
 async function portOpen(url: string): Promise<boolean> {
@@ -175,12 +163,30 @@ async function main(): Promise<void> {
   start('launchpad', 'src/launchpad/main.ts', [
     '--network', 'regtest',
     '--node', NODE,
-    '--host', '0.0.0.0',
+    '--host', '127.0.0.1',
     '--port', String(LAUNCHPAD),
     '--faucet-file', FAUCET_FILE,
   ]);
   await waitForChild('launchpad');
   await waitForLaunchpad();
+
+  start('oracle', 'src/oracle/main.ts', [
+    '--network', 'regtest',
+    '--node', NODE,
+    '--faucet-file', FAUCET_FILE,
+  ]);
+  await waitForChild('oracle');
+
+  const BRIDGE_FILE = join(DATA, 'bridge.json');
+  if (existsSync(BRIDGE_FILE)) {
+    start('bridge', 'src/bridge/main.ts', [
+      '--network', 'regtest',
+      '--node', NODE,
+      '--key-file', BRIDGE_FILE,
+      '--solana-env', join(DATA, 'solana.env'),
+    ]);
+    await waitForChild('bridge');
+  }
 
   console.log(`Node RPC (this VM only): ${NODE}`);
   printLaunchpadUrls();

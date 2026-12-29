@@ -8,8 +8,20 @@ import {
   isRelease,
   isRemoveLiquidity,
   isSwap,
+  cloneReward,
+  isMintableCreate,
+  isTokenBurn,
   isTokenCreate,
+  isTokenMint,
+  isTokenMultiSend,
+  isTokenRewardBind,
+  isTokenRewardClaim,
+  isTokenRewardSnapshot,
   isTokenTransfer,
+  launchSplit,
+  rewardEraAt,
+  snapshotHolders,
+  tokenTreasuryAddress,
   lmeowDebit,
   poolAfterAdd,
   poolAfterRemove,
@@ -28,7 +40,7 @@ import {
   txSender,
   txSize,
 } from '../core/index.ts';
-import type { Account, Bytes, Params, Pool, StateReader, Token, Tx } from '../core/index.ts';
+import type { Account, Bytes, Params, Pool, RewardBook, StateReader, Token, Tx } from '../core/index.ts';
 
 export const MEMPOOL_MAX_TXS = 5000;
 // A byte limit beside the count limit. A type 3 is 16,366 bytes, about five
@@ -161,6 +173,8 @@ export class Mempool {
   // Each sender's transactions, sorted by nonce with no gaps, starting at the account nonce.
   private readonly bySender = new Map<string, Entry[]>();
   private readonly burns = new Set<string>();
+  private readonly tokenMints = new Set<string>();
+  private readonly tokenBurns = new Set<string>();
 
   constructor(params: Params, maxTxs = MEMPOOL_MAX_TXS, maxBytes = MEMPOOL_MAX_BYTES, maxReleases = MEMPOOL_MAX_RELEASES) {
     this.params = params;
@@ -218,6 +232,13 @@ export class Mempool {
         return this.afterQueue(base, queued, state, height);
       },
       hasBurn: (b) => this.burns.has(toHex(b)) || state.hasBurn(b),
+      hasTokenMint: (id) => this.tokenMints.has(toHex(id)) || (state.hasTokenMint?.(id) ?? false),
+      hasTokenBurn: (id) => this.tokenBurns.has(toHex(id)) || (state.hasTokenBurn?.(id) ?? false),
+      getReward: (id) => queuedReward(this.params, state, this.allEntries(), id, height),
+      getBind: (owner) => queuedBind(state, this.allEntries(), owner),
+      getBindByLmeow: (lmeow) => queuedBindByLmeow(state, this.allEntries(), lmeow),
+      listAccounts: () => state.listAccounts?.() ?? [],
+      listPools: () => state.listPools?.() ?? [],
       // A type 2 may follow a queued type 0 from the same sender, which will store the key first.
       getPubKey: (addr) => state.getPubKey(addr) ?? (toHex(addr) === entry.senderHex ? queuedKey(queued) : undefined),
       // A transfer may only spend a token that is already on chain or that this
@@ -226,7 +247,7 @@ export class Mempool {
       getToken: (id) => queuedToken(state, queued, id, height),
       // A ticker is unique across the whole waiting list, not just this sender.
       getTokenByTicker: (ticker) => queuedTokenByTicker(state, this.allEntries(), ticker, height),
-      getTokenBalance: (addr, id) => queuedTokenBalance(state, queued, addr, id, height),
+      getTokenBalance: (addr, id) => queuedTokenBalance(this.params, state, queued, addr, id, height),
       getPool: (id) => queuedPool(state, queued, id, height),
       getLpBalance: (addr, id) => queuedLpBalance(state, queued, addr, id, height),
     };
@@ -259,6 +280,8 @@ export class Mempool {
     this.byId.clear();
     this.bySender.clear();
     this.burns.clear();
+    this.tokenMints.clear();
+    this.tokenBurns.clear();
     this.totalBytes = 0;
     this.releaseCount = 0;
     this.releaseBytes = 0;
@@ -272,6 +295,7 @@ export class Mempool {
     }
 
     const takenTickers = new Set<string>();
+    const pending = [...candidates.values()];
     for (const group of groups.values()) {
       group.sort((a, b) => a.tx.nonce - b.tx.nonce);
       const acct = state.getAccount(group[0].sender) ?? { balance: 0n, nonce: 0 };
@@ -294,9 +318,43 @@ export class Mempool {
           const ticker = Buffer.from(e.tx.ticker).toString('utf8');
           if (takenTickers.has(ticker) || state.getTokenByTicker?.(e.tx.ticker)) break;
         }
-        if (isTokenTransfer(e.tx)) {
+        if (isTokenTransfer(e.tx) || isTokenMultiSend(e.tx)) {
           if (!queuedToken(state, kept, e.tx.tokenId, height)) break;
-          if (queuedTokenBalance(state, kept, e.sender, e.tx.tokenId, height) < e.tx.amount) break;
+          if (queuedTokenBalance(this.params, state, kept, e.sender, e.tx.tokenId, height) < e.tx.amount) break;
+        }
+        if (isTokenMint(e.tx)) {
+          const token = queuedToken(state, kept, e.tx.tokenId, height);
+          if (!token?.mintable) break;
+          const mint = toHex(e.tx.mintId);
+          if (this.tokenMints.has(mint) || state.hasTokenMint?.(e.tx.mintId)) break;
+        }
+        if (isTokenRewardBind(e.tx) || isTokenRewardClaim(e.tx) || isTokenRewardSnapshot(e.tx) || isPoolLiquidity(e.tx)) {
+          try {
+            checkTxAgainstState(this.params, e.tx, {
+              getAccount: () => ({ balance, nonce }),
+              hasBurn: (b) => state.hasBurn(b),
+              getPubKey: () => (keyKnown ? new Uint8Array(1) : undefined),
+              getToken: (id) => queuedToken(state, kept, id, height),
+              getTokenByTicker: (ticker) => queuedTokenByTicker(state, kept, ticker, height),
+              getTokenBalance: (addr, id) => queuedTokenBalance(this.params, state, kept, addr, id, height),
+              getPool: (id) => queuedPool(state, kept, id, height),
+              getLpBalance: (addr, id) => queuedLpBalance(state, kept, addr, id, height),
+              getReward: (id) => queuedReward(this.params, state, rewardOverlay(kept, e, pending), id, height),
+              getBind: (owner) => queuedBind(state, rewardOverlay(kept, e, pending), owner),
+              getBindByLmeow: (lmeow) => queuedBindByLmeow(state, rewardOverlay(kept, e, pending), lmeow),
+              listAccounts: () => state.listAccounts?.() ?? [],
+              listPools: () => state.listPools?.() ?? [],
+            }, height, () => true);
+          } catch {
+            break;
+          }
+        }
+        if (isTokenBurn(e.tx)) {
+          const token = queuedToken(state, kept, e.tx.tokenId, height);
+          if (!token?.mintable) break;
+          if (queuedTokenBalance(this.params, state, kept, e.sender, e.tx.tokenId, height) < e.tx.amount) break;
+          const burn = toHex(e.tx.burnId);
+          if (this.tokenBurns.has(burn) || state.hasTokenBurn?.(e.tx.burnId)) break;
         }
         if (isDexTx(e.tx)) {
           if (!queuedToken(state, kept, e.tx.tokenId, height)) break;
@@ -307,9 +365,14 @@ export class Mempool {
               getPubKey: () => (keyKnown ? new Uint8Array(1) : undefined),
               getToken: (id) => queuedToken(state, kept, id, height),
               getTokenByTicker: (ticker) => queuedTokenByTicker(state, kept, ticker, height),
-              getTokenBalance: (addr, id) => queuedTokenBalance(state, kept, addr, id, height),
+              getTokenBalance: (addr, id) => queuedTokenBalance(this.params, state, kept, addr, id, height),
               getPool: (id) => queuedPool(state, kept, id, height),
               getLpBalance: (addr, id) => queuedLpBalance(state, kept, addr, id, height),
+              getReward: (id) => queuedReward(this.params, state, rewardOverlay(kept, e, pending), id, height),
+              getBind: (owner) => queuedBind(state, rewardOverlay(kept, e, pending), owner),
+              getBindByLmeow: (lmeow) => queuedBindByLmeow(state, rewardOverlay(kept, e, pending), lmeow),
+              listAccounts: () => state.listAccounts?.() ?? [],
+              listPools: () => state.listPools?.() ?? [],
             }, height, () => true);
           } catch {
             break;
@@ -401,6 +464,8 @@ export class Mempool {
       this.releaseCount++;
       this.releaseBytes += e.size;
     }
+    if (isTokenMint(e.tx)) this.tokenMints.add(toHex(e.tx.mintId));
+    if (isTokenBurn(e.tx)) this.tokenBurns.add(toHex(e.tx.burnId));
   }
 
   // True when the entry fits without pushing anything out.
@@ -449,36 +514,138 @@ export class Mempool {
   }
 }
 
+function createdFromTx(tx: Tx, height: number): Token | undefined {
+  if (!isTokenCreate(tx)) return undefined;
+  const mintable = tx.type === 12;
+  return tokenFromCreate(
+    txSender(tx),
+    tx.nonce,
+    tx.ticker,
+    tx.name,
+    tx.decimals,
+    tx.amount,
+    height,
+    tx.metadata,
+    mintable,
+    mintable ? (tx.mintAuthority ?? txSender(tx)) : new Uint8Array(0),
+  );
+}
+
 function queuedToken(state: StateReader, queued: Entry[], id: Bytes, height: number): Token | undefined {
-  const stored = state.getToken?.(id);
-  if (stored) return stored;
-  for (const e of queued) {
-    if (!isTokenCreate(e.tx)) continue;
-    const created = tokenFromCreate(txSender(e.tx), e.tx.nonce, e.tx.ticker, e.tx.name, e.tx.decimals, e.tx.amount, height, e.tx.metadata);
-    if (equal(created.id, id)) return created;
+  let token = state.getToken?.(id);
+  if (!token) {
+    for (const e of queued) {
+      const created = createdFromTx(e.tx, height);
+      if (created && equal(created.id, id)) {
+        token = created;
+        break;
+      }
+    }
   }
-  return undefined;
+  if (!token) return undefined;
+  let supply = token.supply;
+  for (const e of queued) {
+    if (isTokenMint(e.tx) && equal(e.tx.tokenId, id)) supply += e.tx.amount;
+    if (isTokenBurn(e.tx) && equal(e.tx.tokenId, id)) supply -= e.tx.amount;
+  }
+  return supply === token.supply ? token : { ...token, supply };
 }
 
 function queuedTokenByTicker(state: StateReader, queued: Entry[], ticker: Bytes, height: number): Token | undefined {
   const stored = state.getTokenByTicker?.(ticker);
-  if (stored) return stored;
+  if (stored) return queuedToken(state, queued, stored.id, height);
   for (const e of queued) {
-    if (isTokenCreate(e.tx) && equal(e.tx.ticker, ticker)) {
-      return tokenFromCreate(txSender(e.tx), e.tx.nonce, e.tx.ticker, e.tx.name, e.tx.decimals, e.tx.amount, height, e.tx.metadata);
+    const created = createdFromTx(e.tx, height);
+    if (created && isTokenCreate(e.tx) && equal(e.tx.ticker, ticker)) {
+      return queuedToken(state, queued, created.id, height);
     }
   }
   return undefined;
 }
 
-function queuedTokenBalance(state: StateReader, queued: Entry[], addr: Bytes, id: Bytes, height: number): bigint {
+function rewardOverlay(kept: Entry[], current: Entry, pending: Entry[]): Entry[] {
+  const others = pending.filter((row) => row.senderHex !== current.senderHex);
+  return [...kept, ...others];
+}
+
+function queuedBind(state: StateReader, queued: Entry[], owner: Bytes): Bytes | undefined {
+  let bound = state.getBind?.(owner);
+  for (const e of queued) {
+    if (!isTokenRewardBind(e.tx)) continue;
+    if (equal(e.tx.solanaOwner, owner)) bound = e.sender;
+    else if (bound && equal(e.sender, bound)) bound = undefined;
+  }
+  return bound;
+}
+
+function queuedBindByLmeow(state: StateReader, queued: Entry[], lmeow: Bytes): Bytes | undefined {
+  let owner = state.getBindByLmeow?.(lmeow);
+  for (const e of queued) {
+    if (!isTokenRewardBind(e.tx)) continue;
+    if (equal(e.sender, lmeow)) owner = e.tx.solanaOwner;
+    else if (owner && equal(e.tx.solanaOwner, owner)) owner = undefined;
+  }
+  return owner;
+}
+
+function queuedReward(params: Params, state: StateReader, queued: Entry[], id: Bytes, height: number): RewardBook | undefined {
+  const stored = state.getReward?.(id);
+  let book = stored ? cloneReward(stored) : undefined;
+  for (const e of queued) {
+    if (isPoolLiquidity(e.tx) && equal(e.tx.tokenId, id) && book && book.graduatedHeight === null && !state.getPool?.(id)) {
+      book = { ...book, graduatedHeight: height };
+    }
+    if (isTokenRewardSnapshot(e.tx) && equal(e.tx.tokenId, id) && book && book.openHeight === null) {
+      const built = snapshotHolders(book.remaining, e.tx.supply, e.tx.holders);
+      book = {
+        ...book,
+        graduatedHeight: book.graduatedHeight ?? height,
+        openHeight: height,
+        vaultAtOpen: book.remaining,
+        eligibleTotal: built.eligibleTotal,
+        holders: built.holders,
+      };
+    }
+    const tx = e.tx;
+    if (isTokenRewardClaim(tx) && equal(tx.tokenId, id) && book) {
+      const holder = book.holders.find((row) => equal(row.address, tx.solanaOwner));
+      if (holder && !holder.claimed) {
+        holder.claimed = true;
+        book.remaining -= holder.amount;
+      }
+    }
+  }
+  void params;
+  void height;
+  return book;
+}
+
+function queuedTokenBalance(params: Params, state: StateReader, queued: Entry[], addr: Bytes, id: Bytes, height: number): bigint {
   let bal = state.getTokenBalance?.(addr, id) ?? 0n;
   const who = toHex(addr);
   let pool = state.getPool?.(id);
   for (const e of queued) {
     if (isTokenCreate(e.tx)) {
       const created = tokenIdOf(txSender(e.tx), e.tx.nonce, e.tx.ticker);
-      if (equal(created, id) && toHex(txSender(e.tx)) === who) bal += e.tx.amount;
+      if (!equal(created, id)) continue;
+      const split = !isMintableCreate(e.tx) && rewardEraAt(params, height);
+      const treasury = split ? tokenTreasuryAddress(params) : undefined;
+      if (split) {
+        const parts = launchSplit(e.tx.amount);
+        if (toHex(txSender(e.tx)) === who) bal += treasury && equal(treasury, addr) ? parts.issuer + parts.treasury : parts.issuer;
+        else if (treasury && equal(treasury, addr)) bal += parts.treasury;
+      } else if (toHex(txSender(e.tx)) === who) {
+        bal += e.tx.amount;
+      }
+    } else if (isTokenRewardClaim(e.tx) && equal(e.tx.tokenId, id)) {
+      if (toHex(txSender(e.tx)) === who) bal += e.tx.amount;
+    } else if (isTokenMint(e.tx) && equal(e.tx.tokenId, id)) {
+      if (toHex(e.tx.to) === who) bal += e.tx.amount;
+    } else if (isTokenBurn(e.tx) && equal(e.tx.tokenId, id)) {
+      if (toHex(txSender(e.tx)) === who) bal -= e.tx.amount;
+    } else if (isTokenMultiSend(e.tx) && equal(e.tx.tokenId, id)) {
+      if (toHex(txSender(e.tx)) === who) bal -= e.tx.amount;
+      for (const out of e.tx.outputs) if (toHex(out.to) === who) bal += out.amount;
     } else if (isTokenTransfer(e.tx) && equal(e.tx.tokenId, id)) {
       if (toHex(txSender(e.tx)) === who) bal -= e.tx.amount;
       if (toHex(e.tx.to) === who) bal += e.tx.amount;

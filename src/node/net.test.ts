@@ -70,14 +70,17 @@ test('every API route returns its documented shape', async () => {
     assert.equal(s.headers.get('access-control-allow-origin'), '*');
     assert.deepEqual(Object.keys(s.body).sort(), [
       'alarm', 'alarmHeight', 'auxSwitchHeight', 'backupSwitchHeight', 'chainWork', 'difficulty', 'genesisId', 'hashrateEstimate', 'height',
-      'lastCheckpoint', 'lowestBlock', 'mempoolSize', 'minFeePerByte', 'network', 'peers', 'pruned', 'supply', 'syncing', 'tipId',
-      'metadataSwitchHeight', 'tokenSwitchHeight',
+      'lastCheckpoint', 'lowestBlock', 'mempoolSize', 'metadataSwitchHeight', 'minFeePerByte', 'mintableSwitchHeight', 'multiSendSwitchHeight',
+      'network', 'peers', 'pruned', 'rewardSwitchHeight', 'supply', 'syncing', 'tipId', 'tokenSwitchHeight',
     ]);
     assert.equal(s.body.network, 'regtest');
     assert.equal(s.body.backupSwitchHeight, null);
     assert.equal(s.body.auxSwitchHeight, null);
     assert.equal(s.body.tokenSwitchHeight, 1);
     assert.equal(s.body.metadataSwitchHeight, 1);
+    assert.equal(s.body.mintableSwitchHeight, 1);
+    assert.equal(s.body.multiSendSwitchHeight, 1);
+    assert.equal(s.body.rewardSwitchHeight, 1);
     assert.equal(s.body.genesisId, toHex(genesisId(params)));
     assert.equal(s.body.genesisId, toHex(blockId(chain.blockAt(0)!.header)));
     assert.equal(s.body.height, 3);

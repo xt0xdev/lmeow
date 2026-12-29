@@ -43,9 +43,17 @@ module.exports = {
       ...common,
       name: 'lmeow-launchpad',
       script: 'src/launchpad/main.ts',
-      args: `--network regtest --node http://127.0.0.1:29332 --host 0.0.0.0 --port 8080 --faucet-file ${join(data, 'faucet.json')}`,
+      args: `--network regtest --node http://127.0.0.1:29332 --host 127.0.0.1 --port 8080 --faucet-file ${join(data, 'faucet.json')}`,
       error_file: join(data, 'logs', 'pm2-launchpad-error.log'),
       out_file: join(data, 'logs', 'pm2-launchpad-out.log'),
+    },
+    {
+      ...common,
+      name: 'lmeow-oracle',
+      script: 'src/oracle/main.ts',
+      args: `--network regtest --node http://127.0.0.1:29332 --faucet-file ${join(data, 'faucet.json')} --solana-env /home/xtdev/Legendary/.env`,
+      error_file: join(data, 'logs', 'pm2-oracle-error.log'),
+      out_file: join(data, 'logs', 'pm2-oracle-out.log'),
     },
   ],
 };

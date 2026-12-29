@@ -246,13 +246,23 @@ async function cmdHistory(params: Params, client: NodeClient, file: string): Pro
   for (const h of items) {
     const out = h.from === me;
     const where = h.height === null ? 'waiting' : `block ${h.height}`;
-    const tokenMove = h.type === 5 || h.type === 6 || h.type === 7 || h.type === 11;
+    const tokenMove = h.type === 5 || h.type === 6 || h.type === 7 || h.type === 11 || h.type === 12 || h.type === 13 || h.type === 14 || h.type === 16 || h.type === 17 || h.type === 18 || h.type === 19;
     const line = tokenMove
-      ? h.type === 5 || h.type === 11
+      ? h.type === 5 || h.type === 11 || h.type === 12
         ? `launched a token with supply ${h.amount}, fee ${formatAmount(h.fee)}`
-        : out
-          ? `sent token amount ${h.amount} to ${h.to}, fee ${formatAmount(h.fee)}`
-          : `got token amount ${h.amount} from ${h.from}`
+        : h.type === 13
+          ? `minted token amount ${h.amount} to ${h.to}, fee ${formatAmount(h.fee)}`
+          : h.type === 14
+            ? `burned token amount ${h.amount}, fee ${formatAmount(h.fee)}`
+            : h.type === 17
+              ? `claimed token reward ${h.amount}, fee ${formatAmount(h.fee)}`
+            : h.type === 19
+              ? `bound a Solana holder to this LMEOW address, fee ${formatAmount(h.fee)}`
+            : out
+              ? `sent token amount ${h.amount} to ${h.to}, fee ${formatAmount(h.fee)}`
+              : `got token amount ${h.amount} from ${h.from}`
+      : h.type === 15
+        ? (out ? `sent ${formatAmount(h.amount)} to several addresses, fee ${formatAmount(h.fee)}` : `got ${formatAmount(h.amount)} from ${h.from}`)
       : out
         ? `sent ${formatAmount(h.amount)} to ${h.to}, fee ${formatAmount(h.fee)}`
         : `got ${formatAmount(h.amount)} from ${h.from}`;

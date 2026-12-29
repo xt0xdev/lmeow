@@ -372,10 +372,10 @@ function histItem(h) {
   row.className = 'row';
   const what = document.createElement('span');
   what.className = h.direction === 'in' ? 'in' : 'out';
-  const tokenMove = h.type === 5 || h.type === 6 || h.type === 7 || h.type === 11;
+  const tokenMove = h.type === 5 || h.type === 6 || h.type === 7 || h.type === 11 || h.type === 12 || h.type === 13 || h.type === 14 || h.type === 16 || h.type === 17;
   what.textContent = tokenMove
-    ? (h.type === 5 || h.type === 11 ? 'Launched a token, supply ' : h.direction === 'in' ? 'Received token amount ' : h.direction === 'self' ? 'Token transfer to yourself ' : 'Sent token amount ') + h.amount
-    : (h.direction === 'in' ? 'Received ' : h.direction === 'self' ? 'To yourself ' : 'Sent ') + h.amount + ' LMEOW';
+    ? (h.type === 5 || h.type === 11 || h.type === 12 ? 'Launched a token, supply ' : h.type === 13 ? 'Minted token amount ' : h.type === 14 ? 'Burned token amount ' : h.type === 17 ? 'Claimed token reward ' : h.direction === 'in' ? 'Received token amount ' : h.direction === 'self' ? 'Token transfer to yourself ' : 'Sent token amount ') + h.amount
+    : (h.type === 15 ? (h.direction === 'in' ? 'Received airdrop ' : 'Sent airdrop ') : (h.direction === 'in' ? 'Received ' : h.direction === 'self' ? 'To yourself ' : 'Sent ')) + h.amount + ' LMEOW';
   const where = document.createElement('span');
   where.className = 'where';
   where.textContent = h.height === null ? 'waiting for a block' : 'block ' + h.height;

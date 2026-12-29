@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LMEOW Wallet</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div id="app">
+    <section id="welcomeView" class="screen hidden">
+      <div class="hero">
+        <img src="icon.png" width="72" height="72" alt="">
+        <h1>LMEOW Wallet</h1>
+        <p>A non-custodial wallet for LMEOW. The 24 words stay on this device.</p>
+      </div>
+      <button type="button" class="btn primary" id="goCreate">Create a new wallet</button>
+      <button type="button" class="btn ghost" id="goRestore">I already have a wallet</button>
+    </section>
+
+    <section id="createView" class="screen hidden">
+      <button type="button" class="back" data-back="welcomeView">Back</button>
+      <h1>Create a password</h1>
+      <p>This password unlocks the wallet on this device. It is not the recovery phrase.</p>
+      <label>Password</label>
+      <input id="createPassword" type="password" minlength="12" autocomplete="new-password">
+      <label>Confirm password</label>
+      <input id="createPassword2" type="password" minlength="12" autocomplete="new-password">
+      <button type="button" class="btn primary" id="createBtn">Continue</button>
+    </section>
+
+    <section id="warnView" class="screen hidden">
+      <h1>Recovery phrase</h1>
+      <div class="warn-card">
+        <strong>Do not share these 24 words.</strong>
+        <p>Anyone with the recovery phrase can take every account in this wallet. LMEOW will never ask for the words. Do not type them into a website, chat, or screenshot.</p>
+      </div>
+      <label class="check"><input id="warnCheck" type="checkbox"> I understand. I will store the words offline.</label>
+      <button type="button" class="btn primary" id="warnNext" disabled>Show recovery phrase</button>
+    </section>
+
+    <section id="wordsView" class="screen hidden">
+      <button type="button" class="back" id="wordsBack">Back</button>
+      <h1>Write these 24 words</h1>
+      <p>Store them offline. The next screen asks you to confirm three words.</p>
+      <ol class="words" id="wordList"></ol>
+      <button type="button" class="btn ghost" id="downloadWordsBackup">Download encrypted backup</button>
+      <button type="button" class="btn primary" id="wordsNext">I wrote them down</button>
+    </section>
+
+    <section id="confirmView" class="screen hidden">
+      <button type="button" class="back" id="confirmBack">Back</button>
+      <h1>Confirm the phrase</h1>
+      <p>Enter the requested words to prove you saved them.</p>
+      <div id="confirmFields"></div>
+      <button type="button" class="btn ghost" id="downloadConfirmBackup">Download encrypted backup</button>
+      <button type="button" class="btn primary" id="confirmBtn">Confirm and open wallet</button>
+    </section>
+
+    <section id="restoreView" class="screen hidden">
+      <button type="button" class="back" data-back="welcomeView">Back</button>
+      <h1>Restore wallet</h1>
+      <div class="warn-card">
+        <strong>Keep the phrase private.</strong>
+        <p>Only type the 24 words here. Do not share them with anyone.</p>
+      </div>
+      <label>24 words</label>
+      <textarea id="restorePhrase" rows="4" autocomplete="off" spellcheck="false"></textarea>
+      <label>New password</label>
+      <input id="restorePassword" type="password" minlength="12" autocomplete="new-password">
+      <button type="button" class="btn primary" id="restoreBtn">Restore wallet</button>
+    </section>
+
+    <section id="unlockView" class="screen hidden">
+      <div class="hero compact">
+        <img src="icon.png" width="56" height="56" alt="">
+        <h1>Welcome back</h1>
+        <p class="mono" id="lockedAddress"></p>
+      </div>
+      <label>Password</label>
+      <input id="unlockPassword" type="password" autocomplete="current-password">
+      <button type="button" class="btn primary" id="unlockBtn">Unlock</button>
+      <button type="button" class="btn ghost" id="downloadLocked">Download encrypted wallet file</button>
+      <label for="importLocked">Import an encrypted wallet file</label>
+      <input id="importLocked" type="file" accept="application/json,.json">
+    </section>
+
+    <section id="homeView" class="screen hidden">
+      <header class="top">
+        <button type="button" class="account-chip" id="accountBtn">
+          <span class="avatar" id="homeAvatar">A1</span>
+          <span>
+            <strong id="accountName">Account 1</strong>
+            <small class="mono" id="accountShort"></small>
+          </span>
+        </button>
+        <div class="top-actions">
+          <button type="button" class="icon-btn" id="settingsBtn" title="Settings">Menu</button>
+          <button type="button" class="icon-btn" id="lockBtn" title="Lock">Lock</button>
+        </div>
+      </header>
+      <p class="net-pill" id="netLine">Connecting…</p>
+      <div class="balance-block">
+        <div class="balance" id="balance">0 LMEOW</div>
+        <button type="button" class="copy-line mono" id="copyHomeAddress"></button>
+      </div>
+      <div class="actions">
+        <button type="button" class="round-btn" id="goSend"><span>↑</span>Send</button>
+        <button type="button" class="round-btn" id="goReceive"><span>↓</span>Receive</button>
+      </div>
+      <div class="tabs">
+        <button type="button" class="tab on" id="tabTokens">Tokens</button>
+      </div>
+      <div id="tokenList" class="token-list"></div>
+    </section>
+
+    <section id="sendView" class="screen hidden">
+      <button type="button" class="back" data-back="homeView">Back</button>
+      <h1>Send</h1>
+      <label>Asset</label>
+      <select id="sendAsset"></select>
+      <label>Recipient</label>
+      <input id="sendTo" class="mono" placeholder="rlmeow1…">
+      <label>Amount</label>
+      <div class="amount-row">
+        <input id="sendAmount" value="1">
+        <button type="button" class="btn ghost small" id="maxBtn">Max</button>
+      </div>
+      <p class="muted" id="sendAvail"></p>
+      <button type="button" class="btn primary" id="sendBtn">Send</button>
+    </section>
+
+    <section id="receiveView" class="screen hidden">
+      <button type="button" class="back" data-back="homeView">Back</button>
+      <h1>Receive</h1>
+      <p>Share this address to receive LMEOW or any token on this account.</p>
+      <div class="receive-card">
+        <div class="avatar big" id="receiveAvatar">A1</div>
+        <strong id="receiveName">Account 1</strong>
+        <p class="mono" id="receiveAddress"></p>
+      </div>
+      <button type="button" class="btn primary" id="copyReceive">Copy address</button>
+    </section>
+
+    <section id="accountsView" class="screen sheet hidden">
+      <button type="button" class="back" data-back="homeView">Back</button>
+      <h1>Accounts</h1>
+      <p>Each account comes from the same 24 words.</p>
+      <div id="accountList"></div>
+      <label>Rename selected account</label>
+      <input id="renameAccount" maxlength="24" placeholder="Account name">
+      <button type="button" class="btn ghost" id="renameAccountBtn">Save name</button>
+      <button type="button" class="btn primary" id="addAccountBtn">Create account</button>
+    </section>
+
+    <section id="settingsView" class="screen hidden">
+      <button type="button" class="back" data-back="homeView">Back</button>
+      <h1>Settings</h1>
+      <button type="button" class="settings-row" data-go="accountsView">Manage accounts</button>
+      <button type="button" class="settings-row" data-go="revealWarnView">Show recovery phrase</button>
+      <button type="button" class="settings-row" id="downloadBackup">Download encrypted wallet file</button>
+      <label for="importBackup">Import an encrypted wallet file</label>
+      <input id="importBackup" type="file" accept="application/json,.json">
+      <button type="button" class="settings-row" data-go="networkView">Network and RPC</button>
+      <button type="button" class="settings-row" data-go="sitesView">Connected sites</button>
+      <label>Auto-lock</label>
+      <select id="autoLock">
+        <option value="60000">1 minute</option>
+        <option value="300000">5 minutes</option>
+        <option value="900000">15 minutes</option>
+        <option value="1800000">30 minutes</option>
+      </select>
+      <button type="button" class="btn ghost" id="settingsLock">Lock wallet</button>
+    </section>
+
+    <section id="networkView" class="screen hidden">
+      <button type="button" class="back" data-back="settingsView">Back</button>
+      <h1>Network and RPC</h1>
+      <label>Network</label>
+      <select id="network">
+        <option value="regtest">Regtest</option>
+        <option value="testnet">Testnet</option>
+        <option value="main">Mainnet</option>
+      </select>
+      <label>RPC URL</label>
+      <input id="nodeUrl">
+      <p class="muted">Regtest can use https://legendary.devbyclaw.com/rpc from another computer, or http://127.0.0.1:29332 on this machine.</p>
+      <button type="button" class="btn primary" id="saveSettings">Save network</button>
+    </section>
+
+    <section id="sitesView" class="screen hidden">
+      <button type="button" class="back" data-back="settingsView">Back</button>
+      <h1>Connected sites</h1>
+      <div id="originList"></div>
+    </section>
+
+    <section id="revealWarnView" class="screen hidden">
+      <button type="button" class="back" data-back="settingsView">Back</button>
+      <h1>Show recovery phrase</h1>
+      <div class="warn-card">
+        <strong>Do not share these 24 words.</strong>
+        <p>Anyone who sees the recovery phrase can take the coins in every account. Continue only if you are alone and no one can see the screen.</p>
+      </div>
+      <label class="check"><input id="revealCheck" type="checkbox"> I understand the risk.</label>
+      <button type="button" class="btn primary" id="revealWarnNext" disabled>Continue</button>
+    </section>
+
+    <section id="revealPassView" class="screen hidden">
+      <button type="button" class="back" data-back="revealWarnView">Back</button>
+      <h1>Enter password</h1>
+      <p>The recovery phrase is shown only after the wallet password.</p>
+      <label>Password</label>
+      <input id="revealPassword" type="password" autocomplete="current-password">
+      <button type="button" class="btn primary" id="revealBtn">Reveal words</button>
+    </section>
+
+    <section id="revealWordsView" class="screen hidden">
+      <h1>Recovery phrase</h1>
+      <div class="warn-card">
+        <strong>Do not share these words.</strong>
+        <p>Hide them when you are done. They stay on screen for 30 seconds.</p>
+      </div>
+      <ol class="words" id="revealList"></ol>
+      <button type="button" class="btn primary" id="hideReveal">Hide words</button>
+    </section>
+  </div>
+
+  <p id="error" class="toast bad hidden"></p>
+  <p id="ok" class="toast good hidden"></p>
+  <script type="module" src="android-host.js"></script>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

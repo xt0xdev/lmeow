@@ -10,6 +10,8 @@ import {
   checkAuxPow,
   decodeAddress,
   encodeAddress,
+  decodeSolanaOwner,
+  encodeSolanaOwner,
   genesisId,
   headerToJson,
   parseCert,
@@ -36,6 +38,7 @@ import type {
   CheckpointKeyCert,
   Params,
   Pool,
+  RewardBook,
   Token,
   Tx,
 } from '../core/index.ts';
@@ -100,6 +103,11 @@ export interface NodeChain {
   tokens?(limit?: number): Token[];
   tokenBalance?(addressHash: Bytes, tokenId: Bytes): bigint;
   tokenBalances?(addressHash: Bytes): { token: Token; balance: bigint }[];
+  tokenHolders?(tokenId: Bytes): { address: Bytes; balance: bigint }[];
+  holders?(): { address: Bytes; balance: bigint }[];
+  reward?(tokenId: Bytes): RewardBook | undefined;
+  bind?(solanaOwner: Bytes): Bytes | undefined;
+  bindByLmeow?(lmeow: Bytes): Bytes | undefined;
   dexPool?(tokenId: Bytes): Pool | undefined;
   dexPools?(): Pool[];
   lpBalance?(addressHash: Bytes, tokenId: Bytes): bigint;
@@ -459,6 +467,8 @@ function tokenJson(params: Params, token: Token) {
     createdHeight: token.createdHeight,
     metadata: Buffer.from(token.metadata ?? new Uint8Array(0)).toString('utf8'),
     metadataHex: toHex(token.metadata ?? new Uint8Array(0)),
+    mintable: Boolean(token.mintable),
+    mintAuthority: token.mintable ? encodeAddress(params, token.mintAuthority) : '',
   };
 }
 
@@ -642,6 +652,9 @@ export function startApi(opts: ApiOptions): Promise<ApiServer> {
       auxSwitchHeight: params.auxSwitchHeight,
       tokenSwitchHeight: params.tokenSwitchHeight,
       metadataSwitchHeight: params.metadataSwitchHeight,
+      mintableSwitchHeight: params.mintableSwitchHeight,
+      multiSendSwitchHeight: params.multiSendSwitchHeight,
+      rewardSwitchHeight: params.rewardSwitchHeight,
       // The id of this chain's first block. Every signed transaction names it.
       genesisId: toHex(genesisId(params)),
       tipId: toHex(t.id),
@@ -821,6 +834,64 @@ export function startApi(opts: ApiOptions): Promise<ApiServer> {
         const token = findToken(chain, parts[1]);
         if (!token) throw new HttpError(404, 'not-found', `no token ${parts[1]}`);
         return send(res, 200, tokenJson(params, token));
+      }
+
+      if (parts[0] === 'token' && parts[2] === 'holders' && parts.length === 3) {
+        const token = findToken(chain, parts[1]);
+        if (!token) throw new HttpError(404, 'not-found', `no token ${parts[1]}`);
+        const limit = intParam(query.get('limit'), 'limit', 1, 500) ?? 100;
+        const rows = (chain.tokenHolders?.(token.id) ?? []).slice(0, limit);
+        return send(res, 200, {
+          tokenId: toHex(token.id),
+          holders: rows.map((r) => ({ address: encodeAddress(params, r.address), balance: r.balance.toString() })),
+        });
+      }
+
+      if (parts[0] === 'bind' && parts.length === 2) {
+        const text = parts[1];
+        if (/^[0-9a-fA-F]{64}$/.test(text) || !text.startsWith(params.addressPrefix)) {
+          const owner = /^[0-9a-fA-F]{64}$/.test(text) ? fromHex(text.toLowerCase()) : decodeSolanaOwner(text);
+          const lmeow = chain.bind?.(owner);
+          if (!lmeow) throw new HttpError(404, 'not-found', 'that Solana wallet is not bound');
+          return send(res, 200, { solanaOwner: encodeSolanaOwner(owner), lmeow: encodeAddress(params, lmeow) });
+        }
+        const lmeow = addressParam(params, text);
+        const owner = chain.bindByLmeow?.(lmeow);
+        if (!owner) throw new HttpError(404, 'not-found', 'that LMEOW address is not bound');
+        return send(res, 200, { solanaOwner: encodeSolanaOwner(owner), lmeow: encodeAddress(params, lmeow) });
+      }
+
+      if (parts[0] === 'token' && parts[2] === 'rewards' && parts.length === 3) {
+        const token = findToken(chain, parts[1]);
+        if (!token) throw new HttpError(404, 'not-found', `no token ${parts[1]}`);
+        const book = chain.reward?.(token.id);
+        if (!book) throw new HttpError(404, 'not-found', `no holder reward for ${parts[1]}`);
+        return send(res, 200, {
+          tokenId: toHex(token.id),
+          remaining: book.remaining.toString(),
+          graduatedHeight: book.graduatedHeight,
+          openHeight: book.openHeight,
+          eligibleTotal: book.eligibleTotal.toString(),
+          vaultAtOpen: book.vaultAtOpen.toString(),
+          holders: book.holders.map((h) => {
+            const bound = chain.bind?.(h.address);
+            return {
+              owner: encodeSolanaOwner(h.address),
+              platformBalance: h.platformBalance.toString(),
+              amount: h.amount.toString(),
+              claimed: h.claimed,
+              lmeow: bound ? encodeAddress(params, bound) : null,
+            };
+          }),
+        });
+      }
+
+      if (path === '/holders') {
+        const limit = intParam(query.get('limit'), 'limit', 1, 500) ?? 100;
+        const rows = (chain.holders?.() ?? []).slice(0, limit);
+        return send(res, 200, {
+          holders: rows.map((r) => ({ address: encodeAddress(params, r.address), balance: r.balance.toString() })),
+        });
       }
 
       if (parts[0] === 'account' && parts[2] === 'tokens' && parts.length === 3) {

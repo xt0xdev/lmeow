@@ -3,255 +3,239 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#080814">
+  <meta name="theme-color" content="#121214">
   <meta name="referrer" content="no-referrer">
-  <title>LMEOW wallet</title>
-  <link rel="icon" href="/skin/icon.png" type="image/png">
-  <link rel="preload" href="/skin/fonts/space-grotesk-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/skin/skin.css">
-  <link rel="stylesheet" href="/style.css">
+  <title>LMEOW Wallet</title>
+  <link rel="icon" href="/wallet-ui/icon.png" type="image/png">
+  <link rel="stylesheet" href="/wallet-ui/popup.css">
 </head>
-<body data-tab="wallet">
-<header class="mast">
-  <div class="nav-inner">
-    <a class="brand" href="/" aria-label="LMEOW launchpad">
-      <img src="/skin/icon.png" width="44" height="45" alt="">
-      <img src="/skin/wordmark.svg" alt="LMEOW" width="119" height="22">
-    </a>
-    <nav aria-label="Pages">
-      <a href="/" data-tab-link="launch">Launchpad</a>
-      <a href="/lp" data-tab-link="lp">LP</a>
-      <a href="/swap" data-tab-link="swap">Swap</a>
-      <a href="/faucet" data-tab-link="faucet">Faucet</a>
-      <a href="/wallet" data-tab-link="wallet" aria-current="page">Wallet</a>
-      <a href="/explorer" data-tab-link="explorer">Explorer</a>
-    </nav>
-    <div class="wallet-slot">
-      <button type="button" class="wallet-chip" id="walletBtn" aria-expanded="false" aria-controls="walletMenu">
-        <span class="wallet-avatar" id="walletAvatar" aria-hidden="true"></span>
-        <span id="walletLabel">Connect wallet</span>
-      </button>
-      <div class="wallet-menu ph-menu" id="walletMenu" hidden>
-        <div class="ph-select">
-          <button type="button" class="ph-select-btn" id="walletSelectBtn" aria-haspopup="listbox" aria-expanded="false">
-            <span class="ph-token-icon" id="walletSelectIcon">1</span>
-            <span class="ph-select-copy">
-              <strong id="walletSelectName">MyWallet 01</strong>
-              <small id="walletSelectMeta">empty</small>
-            </span>
-            <span class="ph-chevron" aria-hidden="true"></span>
-          </button>
-          <div class="ph-select-menu" id="walletSelectMenu" hidden role="listbox"></div>
-          <select id="walletPick" class="ph-native" tabindex="-1" aria-hidden="true">
-            <option value="mine:0">MyWallet 01 — not created</option>
-            <option value="0">Test Wallet 1 — empty</option>
-            <option value="1">Test Wallet 2 — empty</option>
-            <option value="2">Test Wallet 3 — empty</option>
-          </select>
-        </div>
-        <div class="ph-balance">
-          <div id="balance">0 LMEOW</div>
-          <div class="mono" id="address">none</div>
-        </div>
-        <div class="ph-select">
-          <button type="button" class="ph-select-btn" id="tokenSelectBtn" aria-haspopup="listbox" aria-expanded="false">
-            <span class="ph-token-icon" id="tokenSelectIcon">L</span>
-            <span class="ph-select-copy">
-              <strong id="tokenSelectTicker">LMEOW</strong>
-              <small id="tokenSelectBal">0 LMEOW</small>
-            </span>
-            <span class="ph-chevron" aria-hidden="true"></span>
-          </button>
-          <div class="ph-select-menu" id="tokenSelectMenu" hidden role="listbox"></div>
-        </div>
-        <div class="ph-actions">
-          <button type="button" class="ph-action" id="receiveBtn">Receive</button>
-          <button type="button" class="ph-action" id="sendBtn">Send</button>
-        </div>
-        <div id="walletHome">
-          <p class="ph-section">Tokens</p>
-          <div id="tokenBalances">Create a wallet to see token balances.</div>
-          <p class="ph-section">LP</p>
-          <div id="lpBalances">Create a wallet to see LP balances.</div>
-        </div>
-        <div id="receivePanel" hidden>
-          <p class="ph-section">Receive</p>
-          <p>Share this address to receive LMEOW or any token.</p>
-          <div class="mono" id="receiveAddress">none</div>
-          <button type="button" class="action primary" id="copyAddress">Copy address</button>
-          <button type="button" class="action secondary" id="receiveBack">Back</button>
-        </div>
-        <div id="sendPanel" hidden>
-          <p class="ph-section">Send</p>
-          <label>To</label>
-          <div class="ph-select">
-            <button type="button" class="ph-select-btn" id="sendToBtn" aria-haspopup="listbox" aria-expanded="false">
-              <span class="ph-token-icon" id="sendToIcon">→</span>
-              <span class="ph-select-copy">
-                <strong id="sendToName">Choose a wallet</strong>
-                <small id="sendToMeta">or paste an address</small>
-              </span>
-              <span class="ph-chevron" aria-hidden="true"></span>
-            </button>
-            <div class="ph-select-menu" id="sendToMenu" hidden role="listbox"></div>
-            <select id="sendTo" class="ph-native" tabindex="-1" aria-hidden="true"></select>
-          </div>
-          <input id="sendToAddr" class="mono" placeholder="Paste an address">
-          <label>Amount</label>
-          <input id="sendAmount" value="1">
-          <button type="button" class="action primary" id="send">Send</button>
-          <button type="button" class="action secondary" id="sendBack">Back</button>
-        </div>
-        <p class="tool-link-row"><button type="button" class="tool-link" id="testWalletToggle">Test wallet tools</button></p>
-        <div id="testWalletTools" hidden>
-          <button type="button" class="action primary" id="newWallet">Create Test Wallet</button>
-          <label>Restore from 24 words</label>
-          <textarea id="restoreWords" rows="3" placeholder="word word word …"></textarea>
-          <button type="button" class="action secondary" id="restore">Restore into an empty slot</button>
-          <button type="button" class="action secondary" id="showWords">Show 24 words</button>
-          <p class="mono" id="mnemonic"></p>
-        </div>
-        <div id="mineWalletTools" hidden>
-          <label>Password for My wallet</label>
-          <input id="minePassword" type="password" autocomplete="current-password">
-          <button type="button" class="action primary" id="unlockMine">Unlock My wallet</button>
-          <button type="button" class="action secondary" id="lockMine">Lock My wallet</button>
-          <label for="autoLock">Auto-lock My wallet</label>
-          <select id="autoLock">
-            <option value="60000">1 minute</option>
-            <option value="300000" selected>5 minutes</option>
-            <option value="900000">15 minutes</option>
-            <option value="1800000">30 minutes</option>
-          </select>
-        </div>
+<body class="web">
+  <div id="app">
+    <section id="welcomeView" class="screen hidden">
+      <div class="hero">
+        <img src="/wallet-ui/icon.png" width="72" height="72" alt="">
+        <h1>LMEOW Wallet</h1>
+        <p>A non-custodial wallet for LMEOW. The 24 words stay in this browser, locked with your password.</p>
       </div>
-    </div>
-  </div>
-  <p class="chain-bar" id="chain">Connecting to the node…</p>
-</header>
-<main class="part grid-skin">
-  <div class="wrap">
-    <div class="page-intro">
-      <p class="tag">Non-custodial wallet</p>
-      <h1>Your keys stay in this browser</h1>
-      <p class="lead">Create a wallet here. The 24 words and private keys are made on this device, then locked with your password. This site never receives the password, the words, or the keys.</p>
-    </div>
-    <p id="notice">Ready.</p>
+      <button type="button" class="btn primary" id="goCreate">Create a new wallet</button>
+      <button type="button" class="btn ghost" id="goRestore">I already have a wallet</button>
+    </section>
 
-    <div class="grid wallet-grid">
-      <section class="panel" id="mineListPanel" hidden>
-        <h2>My wallets</h2>
-        <div id="mineList"></div>
-        <button type="button" class="action secondary" id="addMineWallet">Add MyWallet</button>
-        <button type="button" class="action secondary" id="cancelAddMine" hidden>Cancel</button>
-      </section>
-      <section class="panel" id="createPanel">
-        <h2>Create a wallet</h2>
-        <p>Choose a password of at least 12 characters. You will need it to unlock the wallet and to export the 24 words.</p>
-        <label for="createPassword">Password</label>
-        <input id="createPassword" type="password" autocomplete="new-password" minlength="12">
-        <label for="createPassword2">Confirm password</label>
-        <input id="createPassword2" type="password" autocomplete="new-password" minlength="12">
-        <label for="extraEntropy">Optional extra randomness</label>
-        <textarea id="extraEntropy" rows="2" placeholder="Dice rolls, or anything you type. This is mixed in. It does not replace the browser generator."></textarea>
-        <button type="button" class="action primary" id="createWallet">Create and encrypt wallet</button>
-      </section>
+    <section id="createView" class="screen hidden">
+      <button type="button" class="back" data-back="welcomeView">Back</button>
+      <h1>Create a password</h1>
+      <p>This password unlocks the wallet in this browser. It is not the recovery phrase.</p>
+      <label>Password</label>
+      <input id="createPassword" type="password" minlength="12" autocomplete="new-password">
+      <label>Confirm password</label>
+      <input id="createPassword2" type="password" minlength="12" autocomplete="new-password">
+      <button type="button" class="btn primary" id="createBtn">Continue</button>
+    </section>
 
-      <section class="panel" id="unlockPanel" hidden>
-        <h2>Unlock wallet</h2>
-        <p>Address</p>
-        <div class="mono" id="lockedAddress">none</div>
-        <label for="unlockPassword">Password</label>
-        <input id="unlockPassword" type="password" autocomplete="current-password">
-        <button type="button" class="action primary" id="unlockWallet">Unlock</button>
-        <button type="button" class="action secondary" id="downloadLocked">Download encrypted wallet file</button>
-      </section>
+    <section id="warnView" class="screen hidden">
+      <h1>Recovery phrase</h1>
+      <div class="warn-card">
+        <strong>Do not share these 24 words.</strong>
+        <p>Anyone with the recovery phrase can take every account in this wallet. LMEOW will never ask for the words. Do not type them into a website, chat, or screenshot.</p>
+      </div>
+      <label class="check"><input id="warnCheck" type="checkbox"> I understand. I will store the words offline.</label>
+      <button type="button" class="btn primary" id="warnNext" disabled>Show recovery phrase</button>
+    </section>
 
-      <section class="panel" id="backupPanel" hidden>
-        <h2>Write down these 24 words</h2>
-        <p>Anyone with these words can take the coins. Write them on paper. Do not photograph them or paste them into a chat.</p>
-        <ol class="word-grid" id="wordList"></ol>
-        <p id="confirmHint">After you have written them down, confirm three words.</p>
-        <div id="confirmWords"></div>
-        <button type="button" class="action primary" id="confirmBackup">I wrote the words down</button>
-      </section>
+    <section id="wordsView" class="screen hidden">
+      <button type="button" class="back" id="wordsBack">Back</button>
+      <h1>Write these 24 words</h1>
+      <p>Store them offline. The next screen asks you to confirm three words.</p>
+      <ol class="words" id="wordList"></ol>
+      <button type="button" class="btn ghost" id="downloadWordsBackup">Download encrypted backup</button>
+      <button type="button" class="btn primary" id="wordsNext">I wrote them down</button>
+    </section>
 
-      <section class="panel" id="openPanel" hidden>
-        <h2>Wallet</h2>
-        <p>Address</p>
-        <div class="mono" id="myAddress">none</div>
-        <p>LMEOW balance</p>
-        <div id="myBalance">0 LMEOW</div>
-        <p>Token balances</p>
-        <div id="myTokenBalances">No tokens yet.</div>
-        <button type="button" class="action primary" id="myFaucet">Get 500 test LMEOW</button>
-        <label for="mySendTo">Send LMEOW to</label>
-        <input id="mySendTo" class="mono" placeholder="rlmeow1…">
-        <label for="mySendAmount">Amount</label>
-        <input id="mySendAmount" value="1">
-        <button type="button" class="action secondary" id="mySend">Send</button>
-        <label for="pageAutoLock">Auto-lock</label>
-        <select id="pageAutoLock">
-          <option value="60000">1 minute</option>
-          <option value="300000" selected>5 minutes</option>
-          <option value="900000">15 minutes</option>
-          <option value="1800000">30 minutes</option>
-        </select>
-        <button type="button" class="action secondary" id="lockWallet">Lock wallet</button>
-      </section>
+    <section id="confirmView" class="screen hidden">
+      <button type="button" class="back" id="confirmBack">Back</button>
+      <h1>Confirm the phrase</h1>
+      <p>Enter the requested words to prove you saved them.</p>
+      <div id="confirmFields"></div>
+      <button type="button" class="btn ghost" id="downloadConfirmBackup">Download encrypted backup</button>
+      <button type="button" class="btn primary" id="confirmBtn">Confirm and open wallet</button>
+    </section>
 
-      <section class="panel" id="securePanel">
-        <h2>Secure and export</h2>
-        <p>The encrypted wallet stays in this browser. Download a copy. Exporting the 24 words always asks for the password again.</p>
-        <label for="exportPassword">Password to export the 24 words</label>
-        <input id="exportPassword" type="password" autocomplete="current-password">
-        <button type="button" class="action secondary" id="exportWords">Export 24 words</button>
-        <ol class="word-grid" id="exportList" hidden></ol>
-        <button type="button" class="action secondary" id="hideWords" hidden>Hide words</button>
-        <button type="button" class="action secondary" id="downloadVault">Download encrypted wallet file</button>
-        <label for="importVault">Import an encrypted wallet file</label>
-        <input id="importVault" type="file" accept="application/json,.json">
-        <label for="deleteConfirm">Type DELETE to remove the wallet from this browser</label>
-        <input id="deleteConfirm" autocomplete="off">
-        <button type="button" class="action secondary" id="deleteWallet">Delete wallet from this browser</button>
-      </section>
+    <section id="restoreView" class="screen hidden">
+      <button type="button" class="back" data-back="welcomeView">Back</button>
+      <h1>Restore wallet</h1>
+      <div class="warn-card">
+        <strong>Keep the phrase private.</strong>
+        <p>Only type the 24 words here. Do not share them with anyone.</p>
+      </div>
+      <label>24 words</label>
+      <textarea id="restorePhrase" rows="4" autocomplete="off" spellcheck="false"></textarea>
+      <label>New password</label>
+      <input id="restorePassword" type="password" minlength="12" autocomplete="new-password">
+      <button type="button" class="btn primary" id="restoreBtn">Restore wallet</button>
+    </section>
 
-      <section class="panel" id="restorePanel">
-        <h2>Restore from 24 words</h2>
-        <p>The words stay in this browser. They are encrypted with a new password before anything is saved.</p>
-        <label for="myRestoreWords">24 words</label>
-        <textarea id="myRestoreWords" rows="3" autocomplete="off" spellcheck="false"></textarea>
-        <label for="restorePassword">New password</label>
-        <input id="restorePassword" type="password" autocomplete="new-password" minlength="12">
-        <label for="restorePassword2">Confirm password</label>
-        <input id="restorePassword2" type="password" autocomplete="new-password" minlength="12">
-        <button type="button" class="action primary" id="restoreWallet">Restore and encrypt</button>
-      </section>
-    </div>
+    <section id="unlockView" class="screen hidden">
+      <div class="hero compact">
+        <img src="/wallet-ui/icon.png" width="56" height="56" alt="">
+        <h1>Welcome back</h1>
+        <p class="mono" id="lockedAddress"></p>
+      </div>
+      <label>Password</label>
+      <input id="unlockPassword" type="password" autocomplete="current-password">
+      <button type="button" class="btn primary" id="unlockBtn">Unlock</button>
+      <button type="button" class="btn ghost" id="downloadLocked">Download encrypted wallet file</button>
+      <label for="importLocked">Import an encrypted wallet file</label>
+      <input id="importLocked" type="file" accept="application/json,.json">
+    </section>
 
-    <section class="panel later">
-      <h2>Status</h2>
-      <div id="log">The password encrypts the recovery phrase with scrypt and AES-256-GCM. Reloading the page locks the wallet.</div>
+    <section id="homeView" class="screen hidden">
+      <header class="top">
+        <button type="button" class="account-chip" id="accountBtn">
+          <span class="avatar" id="homeAvatar">A1</span>
+          <span>
+            <strong id="accountName">Account 1</strong>
+            <small class="mono" id="accountShort"></small>
+          </span>
+        </button>
+        <div class="top-actions">
+          <button type="button" class="icon-btn" id="settingsBtn" title="Settings">Menu</button>
+          <button type="button" class="icon-btn" id="lockBtn" title="Lock">Lock</button>
+        </div>
+      </header>
+      <p class="net-pill" id="netLine">Connecting…</p>
+      <div class="balance-block">
+        <div class="balance" id="balance">0 LMEOW</div>
+        <button type="button" class="copy-line mono" id="copyHomeAddress"></button>
+      </div>
+      <div class="actions">
+        <button type="button" class="round-btn" id="goSend"><span>↑</span>Send</button>
+        <button type="button" class="round-btn" id="goReceive"><span>↓</span>Receive</button>
+      </div>
+      <div class="tabs">
+        <button type="button" class="tab on" id="tabTokens">Tokens</button>
+      </div>
+      <div id="tokenList" class="token-list"></div>
+    </section>
+
+    <section id="sendView" class="screen hidden">
+      <button type="button" class="back" data-back="homeView">Back</button>
+      <h1>Send</h1>
+      <label>Asset</label>
+      <select id="sendAsset"></select>
+      <label>Recipient</label>
+      <input id="sendTo" class="mono" placeholder="lmeow1…">
+      <label>Amount</label>
+      <div class="amount-row">
+        <input id="sendAmount" value="1">
+        <button type="button" class="btn ghost small" id="maxBtn">Max</button>
+      </div>
+      <p class="muted" id="sendAvail"></p>
+      <button type="button" class="btn primary" id="sendBtn">Send</button>
+    </section>
+
+    <section id="receiveView" class="screen hidden">
+      <button type="button" class="back" data-back="homeView">Back</button>
+      <h1>Receive</h1>
+      <p>Share this address to receive LMEOW or any token on this account.</p>
+      <div class="receive-card">
+        <div class="avatar big" id="receiveAvatar">A1</div>
+        <strong id="receiveName">Account 1</strong>
+        <p class="mono" id="receiveAddress"></p>
+      </div>
+      <button type="button" class="btn primary" id="copyReceive">Copy address</button>
+    </section>
+
+    <section id="accountsView" class="screen sheet hidden">
+      <button type="button" class="back" data-back="homeView">Back</button>
+      <h1>Accounts</h1>
+      <p>Each account comes from the same 24 words.</p>
+      <div id="accountList"></div>
+      <label>Rename selected account</label>
+      <input id="renameAccount" maxlength="24" placeholder="Account name">
+      <button type="button" class="btn ghost" id="renameAccountBtn">Save name</button>
+      <button type="button" class="btn primary" id="addAccountBtn">Create account</button>
+    </section>
+
+    <section id="settingsView" class="screen hidden">
+      <button type="button" class="back" data-back="homeView">Back</button>
+      <h1>Settings</h1>
+      <button type="button" class="settings-row" data-go="accountsView">Manage accounts</button>
+      <button type="button" class="settings-row" data-go="revealWarnView">Show recovery phrase</button>
+      <button type="button" class="settings-row" id="downloadBackup">Download encrypted wallet file</button>
+      <label for="importBackup">Import an encrypted wallet file</label>
+      <input id="importBackup" type="file" accept="application/json,.json">
+      <button type="button" class="settings-row" data-go="networkView">Network and RPC</button>
+      <button type="button" class="settings-row" data-go="sitesView">Connected sites</button>
+      <label>Auto-lock</label>
+      <select id="autoLock">
+        <option value="60000">1 minute</option>
+        <option value="300000">5 minutes</option>
+        <option value="900000">15 minutes</option>
+        <option value="1800000">30 minutes</option>
+      </select>
+      <button type="button" class="btn ghost" id="settingsLock">Lock wallet</button>
+    </section>
+
+    <section id="networkView" class="screen hidden">
+      <button type="button" class="back" data-back="settingsView">Back</button>
+      <h1>Network and RPC</h1>
+      <label>Network</label>
+      <select id="network">
+        <option value="regtest">Regtest</option>
+        <option value="testnet">Testnet</option>
+        <option value="main">Mainnet</option>
+      </select>
+      <label>RPC URL</label>
+      <input id="nodeUrl">
+      <p class="muted">This page talks to the launchpad at /rpc. Another computer can use https://legendary.devbyclaw.com/rpc.</p>
+      <button type="button" class="btn primary" id="saveSettings">Save network</button>
+    </section>
+
+    <section id="sitesView" class="screen hidden">
+      <button type="button" class="back" data-back="settingsView">Back</button>
+      <h1>Connected sites</h1>
+      <div id="originList"></div>
+    </section>
+
+    <section id="revealWarnView" class="screen hidden">
+      <button type="button" class="back" data-back="settingsView">Back</button>
+      <h1>Show recovery phrase</h1>
+      <div class="warn-card">
+        <strong>Do not share these 24 words.</strong>
+        <p>Anyone who sees the recovery phrase can take the coins in every account. Continue only if you are alone and no one can see the screen.</p>
+      </div>
+      <label class="check"><input id="revealCheck" type="checkbox"> I understand the risk.</label>
+      <button type="button" class="btn primary" id="revealWarnNext" disabled>Continue</button>
+    </section>
+
+    <section id="revealPassView" class="screen hidden">
+      <button type="button" class="back" data-back="revealWarnView">Back</button>
+      <h1>Enter password</h1>
+      <p>The recovery phrase is shown only after the wallet password.</p>
+      <label>Password</label>
+      <input id="revealPassword" type="password" autocomplete="current-password">
+      <button type="button" class="btn primary" id="revealBtn">Reveal words</button>
+    </section>
+
+    <section id="revealWordsView" class="screen hidden">
+      <h1>Recovery phrase</h1>
+      <div class="warn-card">
+        <strong>Do not share these words.</strong>
+        <p>Hide them when you are done. They stay on screen for 30 seconds.</p>
+      </div>
+      <ol class="words" id="revealList"></ol>
+      <button type="button" class="btn primary" id="hideReveal">Hide words</button>
     </section>
   </div>
-</main>
-<footer>
-  <div class="nav-inner">
-    <a class="brand" href="/"><img src="/skin/icon.png" width="44" height="45" alt=""><img src="/skin/wordmark.svg" alt="LMEOW" width="119" height="22"></a>
-    <p>Local LMEOW test chain. The wallet on this page is non-custodial.</p>
+
+  <div class="wallet-downloads">
+    <p>The encrypted wallet file is locked with your password. Download it from the unlock screen or from Settings.</p>
+    <p><a href="/download/lmeow-wallet-chrome.zip" download="lmeow-wallet-chrome.zip">Download Chrome wallet</a> · <a href="/download/lmeow-wallet.apk" download="lmeow-wallet.apk">Download Android wallet</a> · <a href="/">Back to Legendary.fun</a></p>
   </div>
-</footer>
-<div class="tx-confirm" id="txConfirm" hidden>
-  <div class="tx-card" role="dialog" aria-modal="true" aria-labelledby="txConfirmTitle">
-    <h2 id="txConfirmTitle">Confirm</h2>
-    <dl id="txConfirmBody"></dl>
-    <div class="tx-actions">
-      <button type="button" class="action secondary" id="txCancel">Cancel</button>
-      <button type="button" class="action primary" id="txOk">Confirm</button>
-    </div>
-  </div>
-</div>
-<script src="/app.js"></script>
-<script type="module" src="/wallet.js"></script>
+
+  <p id="error" class="toast bad hidden"></p>
+  <p id="ok" class="toast good hidden"></p>
+  <script type="module" src="/wallet-ui/web-host.js"></script>
+  <script type="module" src="/wallet-ui/popup.js"></script>
 </body>
 </html>

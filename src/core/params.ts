@@ -65,6 +65,18 @@ export interface Params {
   // Token metadata. null: type 11 launches are refused. A number S: blocks at height S and above accept them.
   metadataSwitchHeight: number | null;
   maxTokenMetadataBytes: number;
+  // Mintable token launches, mints and burns. null: those types are refused.
+  mintableSwitchHeight: number | null;
+  // Multi-send airdrops. null: types 15 and 16 are refused.
+  multiSendSwitchHeight: number | null;
+  maxMultiSendOutputs: number;
+  // Launch split, holder snapshot and reward claims. null: those rules are off.
+  rewardSwitchHeight: number | null;
+  // Treasury address text. null: dev networks derive a test treasury; main refuses the split.
+  tokenTreasuryHex: string | null;
+  // Oracle address that may publish a Solana Legendary holder snapshot. null: dev networks derive a test oracle.
+  rewardOracleHex: string | null;
+  maxRewardHolders: number;
 
   difficultyWindow: number;
   medianTimeSpan: number;
@@ -117,6 +129,13 @@ const shared = {
   maxTokenCreatesPerBlock: 20,
   metadataSwitchHeight: 1,
   maxTokenMetadataBytes: 256,
+  mintableSwitchHeight: 1,
+  multiSendSwitchHeight: 1,
+  maxMultiSendOutputs: 64,
+  rewardSwitchHeight: 1,
+  tokenTreasuryHex: null,
+  rewardOracleHex: null,
+  maxRewardHolders: 2000,
   difficultyWindow: 90,
   medianTimeSpan: 11,
   maxReorgDepth: 10,
@@ -134,6 +153,7 @@ const main: Params = {
   // The switch height of merged mining and the stall guard. Named by the owner on 2026-12-23
   // as the block nearest to 7:00 PM Eastern (00:00 UTC on 2026-12-24).
   auxSwitchHeight: 1380,
+  rewardSwitchHeight: null,
   name: 'main',
   magic: 'LMEOW-MAIN-1',
   addressPrefix: 'lmeow',
@@ -233,6 +253,21 @@ export function tokenEraAt(params: Params, height: number): boolean {
 // True when a block at this height accepts a type 11 launch with a metadata field.
 export function metadataEraAt(params: Params, height: number): boolean {
   return params.metadataSwitchHeight !== null && height >= params.metadataSwitchHeight;
+}
+
+// True when a block at this height accepts mintable token launches, mints and burns.
+export function mintableEraAt(params: Params, height: number): boolean {
+  return params.mintableSwitchHeight !== null && height >= params.mintableSwitchHeight;
+}
+
+// True when a block at this height accepts multi-send transactions.
+export function multiSendEraAt(params: Params, height: number): boolean {
+  return params.multiSendSwitchHeight !== null && height >= params.multiSendSwitchHeight;
+}
+
+// True when a block at this height splits ordinary launches and accepts reward claims.
+export function rewardEraAt(params: Params, height: number): boolean {
+  return params.rewardSwitchHeight !== null && height >= params.rewardSwitchHeight;
 }
 
 export function getParams(name: NetworkName): Params {

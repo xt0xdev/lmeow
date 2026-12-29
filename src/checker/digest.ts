@@ -1,7 +1,7 @@
 // The digest D of CHECKER.md. Equal D after a block means the node and the
 // checker hold the same result for every account the block touched.
 import type { Block, Bytes } from '../core/index.ts';
-import { Writer, blockId, tagged, txSender } from '../core/index.ts';
+import { Writer, blockId, tagged, txRecipients, txSender } from '../core/index.ts';
 
 // What D reads about one address, after the whole block is applied.
 export interface LedgerView {
@@ -44,7 +44,7 @@ export function blockDigest(parentD: Bytes, block: Block, totals: BlockTotals, l
   const w = new Writer();
   for (const tx of block.txs) {
     record(w, ledger, txSender(tx));
-    record(w, ledger, tx.to);
+    for (const to of txRecipients(tx)) record(w, ledger, to);
   }
   record(w, ledger, block.header.miner);
   return tagged('LMEOW-CHECK-v1', parentD, blockId(block.header), numbers, w.finish());

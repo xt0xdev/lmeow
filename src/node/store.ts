@@ -5,7 +5,8 @@ import { mkdirSync, readFileSync, statSync } from 'node:fs';
 import { createServer } from 'node:net';
 import type { Server } from 'node:net';
 import { join, resolve } from 'node:path';
-import type { Account, Bytes, Pool, Token } from '../core/index.ts';
+import { tokenIdentityEqual, tokensEqual } from '../core/index.ts';
+import type { Account, Bytes, Pool, RewardBook, Token } from '../core/index.ts';
 
 export const STATUS_VALID = 0;
 export const STATUS_INVALID = 1;
@@ -27,6 +28,12 @@ export interface UndoRecord {
   keys?: string[];
   released: string;
   tokens?: string[];
+  // Previous supply of mintable tokens this block changed. Missing means none.
+  tokenSupply?: { id: string; supply: string }[];
+  tokenMints?: string[];
+  tokenBurns?: string[];
+  rewards?: { token: string; book: StoredReward | null }[];
+  binds?: { solana: string; lmeow: string | null }[];
   tokenBalances?: { key: string; balance: string | null }[];
   pools?: { token: string; pool: { lmeow: string; token: string; lp: string } | null }[];
   lpBalances?: { key: string; balance: string | null }[];
@@ -54,7 +61,9 @@ CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS tokens (
   id BLOB PRIMARY KEY, issuer BLOB NOT NULL, ticker TEXT NOT NULL UNIQUE,
   name BLOB NOT NULL, decimals INTEGER NOT NULL, supply TEXT NOT NULL, created INTEGER NOT NULL,
-  metadata BLOB NOT NULL DEFAULT X'');
+  metadata BLOB NOT NULL DEFAULT X'',
+  mintable INTEGER NOT NULL DEFAULT 0,
+  mint_authority BLOB NOT NULL DEFAULT X'');
 CREATE TABLE IF NOT EXISTS token_balances (
   addr BLOB NOT NULL, token BLOB NOT NULL, balance TEXT NOT NULL, PRIMARY KEY (addr, token));
 CREATE INDEX IF NOT EXISTS token_balances_token ON token_balances(token);
@@ -62,7 +71,26 @@ CREATE TABLE IF NOT EXISTS pools (
   token BLOB PRIMARY KEY, lmeow TEXT NOT NULL, token_amt TEXT NOT NULL, lp TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS lp_balances (
   addr BLOB NOT NULL, token BLOB NOT NULL, balance TEXT NOT NULL, PRIMARY KEY (addr, token));
+CREATE TABLE IF NOT EXISTS token_mints (id BLOB PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS token_burns (id BLOB PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS reward_books (
+  token BLOB PRIMARY KEY, remaining TEXT NOT NULL, graduated_height INTEGER, open_height INTEGER,
+  eligible TEXT NOT NULL, vault_at_open TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS reward_holders (
+  token BLOB NOT NULL, addr BLOB NOT NULL, platform TEXT NOT NULL,
+  amount TEXT NOT NULL, claimed INTEGER NOT NULL, PRIMARY KEY (token, addr));
+CREATE TABLE IF NOT EXISTS reward_binds (
+  solana BLOB PRIMARY KEY, lmeow BLOB NOT NULL UNIQUE);
 `;
+
+export interface StoredReward {
+  remaining: string;
+  graduatedHeight: number | null;
+  openHeight: number | null;
+  eligibleTotal: string;
+  vaultAtOpen: string;
+  holders: { addr: string; platform: string; amount: string; claimed: boolean }[];
+}
 
 // sha256 of the stored header bytes, then the proof bytes (see the auxsum column).
 export function auxSum(header: Bytes, aux: Bytes): Bytes {
@@ -349,6 +377,13 @@ export class Store {
     if (!columns.some((c) => c.name === 'auxsum')) this.db.exec('ALTER TABLE blocks ADD COLUMN auxsum BLOB');
     const tokenColumns = this.db.prepare('PRAGMA table_info(tokens)').all() as { name: string }[];
     if (!tokenColumns.some((c) => c.name === 'metadata')) this.db.exec("ALTER TABLE tokens ADD COLUMN metadata BLOB NOT NULL DEFAULT X''");
+    if (!tokenColumns.some((c) => c.name === 'mintable')) this.db.exec('ALTER TABLE tokens ADD COLUMN mintable INTEGER NOT NULL DEFAULT 0');
+    if (!tokenColumns.some((c) => c.name === 'mint_authority')) this.db.exec("ALTER TABLE tokens ADD COLUMN mint_authority BLOB NOT NULL DEFAULT X''");
+    const rewardColumns = this.db.prepare('PRAGMA table_info(reward_books)').all() as { name: string }[];
+    if (rewardColumns.length && !rewardColumns.some((c) => c.name === 'graduated_height')) {
+      this.db.exec('ALTER TABLE reward_books ADD COLUMN graduated_height INTEGER');
+    }
+    this.db.exec('CREATE TABLE IF NOT EXISTS reward_binds (solana BLOB PRIMARY KEY, lmeow BLOB NOT NULL UNIQUE)');
     const p = (sql: string) => this.db.prepare(sql);
     return {
       putBlock: p('INSERT OR IGNORE INTO blocks (id, height, prev, work, status, header, body, aux, auxsum) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'),
@@ -392,15 +427,34 @@ export class Store {
       getMeta: p('SELECT v FROM meta WHERE k = ?'),
       putMeta: p('INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)'),
       delMeta: p('DELETE FROM meta WHERE k = ?'),
-      getToken: p('SELECT id, issuer, ticker, name, decimals, supply, created, metadata FROM tokens WHERE id = ?'),
-      getTokenByTicker: p('SELECT id, issuer, ticker, name, decimals, supply, created, metadata FROM tokens WHERE ticker = ?'),
-      putToken: p('INSERT INTO tokens (id, issuer, ticker, name, decimals, supply, created, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'),
+      getToken: p('SELECT id, issuer, ticker, name, decimals, supply, created, metadata, mintable, mint_authority FROM tokens WHERE id = ?'),
+      getTokenByTicker: p('SELECT id, issuer, ticker, name, decimals, supply, created, metadata, mintable, mint_authority FROM tokens WHERE ticker = ?'),
+      putToken: p('INSERT INTO tokens (id, issuer, ticker, name, decimals, supply, created, metadata, mintable, mint_authority) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'),
+      putTokenSupply: p('UPDATE tokens SET supply = ? WHERE id = ?'),
       delToken: p('DELETE FROM tokens WHERE id = ?'),
-      listTokens: p('SELECT id, issuer, ticker, name, decimals, supply, created, metadata FROM tokens ORDER BY created, ticker LIMIT ?'),
+      listTokens: p('SELECT id, issuer, ticker, name, decimals, supply, created, metadata, mintable, mint_authority FROM tokens ORDER BY created, ticker LIMIT ?'),
+      hasTokenMint: p('SELECT 1 AS x FROM token_mints WHERE id = ?'),
+      addTokenMint: p('INSERT INTO token_mints (id) VALUES (?)'),
+      delTokenMint: p('DELETE FROM token_mints WHERE id = ?'),
+      hasTokenBurn: p('SELECT 1 AS x FROM token_burns WHERE id = ?'),
+      addTokenBurn: p('INSERT INTO token_burns (id) VALUES (?)'),
+      delTokenBurn: p('DELETE FROM token_burns WHERE id = ?'),
       getTokenBalance: p('SELECT balance FROM token_balances WHERE addr = ? AND token = ?'),
       putTokenBalance: p('INSERT OR REPLACE INTO token_balances (addr, token, balance) VALUES (?, ?, ?)'),
       delTokenBalance: p('DELETE FROM token_balances WHERE addr = ? AND token = ?'),
       listTokenBalances: p('SELECT token, balance FROM token_balances WHERE addr = ?'),
+      listTokenHolders: p('SELECT addr, balance FROM token_balances WHERE token = ? ORDER BY length(balance) DESC, balance DESC'),
+      listAccounts: p('SELECT addr, balance FROM accounts'),
+      getRewardBook: p('SELECT remaining, graduated_height, open_height, eligible, vault_at_open FROM reward_books WHERE token = ?'),
+      putRewardBook: p('INSERT OR REPLACE INTO reward_books (token, remaining, graduated_height, open_height, eligible, vault_at_open) VALUES (?, ?, ?, ?, ?, ?)'),
+      delRewardBook: p('DELETE FROM reward_books WHERE token = ?'),
+      listRewardHolders: p('SELECT addr, platform, amount, claimed FROM reward_holders WHERE token = ?'),
+      putRewardHolder: p('INSERT OR REPLACE INTO reward_holders (token, addr, platform, amount, claimed) VALUES (?, ?, ?, ?, ?)'),
+      delRewardHolders: p('DELETE FROM reward_holders WHERE token = ?'),
+      getBind: p('SELECT lmeow FROM reward_binds WHERE solana = ?'),
+      getBindByLmeow: p('SELECT solana FROM reward_binds WHERE lmeow = ?'),
+      putBind: p('INSERT OR REPLACE INTO reward_binds (solana, lmeow) VALUES (?, ?)'),
+      delBind: p('DELETE FROM reward_binds WHERE solana = ?'),
       getPool: p('SELECT token, lmeow, token_amt, lp FROM pools WHERE token = ?'),
       putPool: p('INSERT OR REPLACE INTO pools (token, lmeow, token_amt, lp) VALUES (?, ?, ?, ?)'),
       delPool: p('DELETE FROM pools WHERE token = ?'),
@@ -610,7 +664,51 @@ export class Store {
   }
 
   putToken(token: Token): void {
-    this.s.putToken.run(token.id, token.issuer, tickerText(token.ticker), token.name, token.decimals, token.supply.toString(), token.createdHeight, token.metadata ?? new Uint8Array(0));
+    const existing = this.getToken(token.id);
+    if (existing) {
+      if (tokensEqual(existing, token)) return;
+      if (existing.mintable && token.mintable && tokenIdentityEqual(existing, token)) {
+        this.s.putTokenSupply.run(token.supply.toString(), token.id);
+        return;
+      }
+      throw new Error('token name, supply, image and metadata cannot change after launch');
+    }
+    this.s.putToken.run(
+      token.id,
+      token.issuer,
+      tickerText(token.ticker),
+      token.name,
+      token.decimals,
+      token.supply.toString(),
+      token.createdHeight,
+      token.metadata ?? new Uint8Array(0),
+      token.mintable ? 1 : 0,
+      token.mintAuthority ?? new Uint8Array(0),
+    );
+  }
+
+  hasTokenMint(id: Bytes): boolean {
+    return this.s.hasTokenMint.get(id) !== undefined;
+  }
+
+  addTokenMint(id: Bytes): void {
+    this.s.addTokenMint.run(id);
+  }
+
+  delTokenMint(id: Bytes): void {
+    this.s.delTokenMint.run(id);
+  }
+
+  hasTokenBurn(id: Bytes): boolean {
+    return this.s.hasTokenBurn.get(id) !== undefined;
+  }
+
+  addTokenBurn(id: Bytes): void {
+    this.s.addTokenBurn.run(id);
+  }
+
+  delTokenBurn(id: Bytes): void {
+    this.s.delTokenBurn.run(id);
   }
 
   delToken(id: Bytes): void {
@@ -633,6 +731,100 @@ export class Store {
 
   listTokenBalances(addr: Bytes): { tokenId: Bytes; balance: bigint }[] {
     return this.s.listTokenBalances.all(addr).map((r) => ({ tokenId: r.token as Bytes, balance: BigInt(r.balance as string) }));
+  }
+
+  listTokenHolders(tokenId: Bytes): { address: Bytes; balance: bigint }[] {
+    return this.s.listTokenHolders.all(tokenId).map((r) => ({ address: r.addr as Bytes, balance: BigInt(r.balance as string) }));
+  }
+
+  listAccounts(): { address: Bytes; balance: bigint }[] {
+    return this.s.listAccounts.all().map((r) => ({ address: r.addr as Bytes, balance: BigInt(r.balance as string) }));
+  }
+
+  getReward(tokenId: Bytes): RewardBook | undefined {
+    const row = this.s.getRewardBook.get(tokenId);
+    if (!row) return undefined;
+    const holders = this.s.listRewardHolders.all(tokenId).map((h) => ({
+      address: h.addr as Bytes,
+      platformBalance: BigInt(h.platform as string),
+      amount: BigInt(h.amount as string),
+      claimed: Number(h.claimed) === 1,
+    }));
+    return {
+      tokenId,
+      remaining: BigInt(row.remaining as string),
+      graduatedHeight: row.graduated_height === null || row.graduated_height === undefined ? null : Number(row.graduated_height),
+      openHeight: row.open_height === null || row.open_height === undefined ? null : Number(row.open_height),
+      eligibleTotal: BigInt(row.eligible as string),
+      vaultAtOpen: BigInt(row.vault_at_open as string),
+      holders,
+    };
+  }
+
+  putReward(book: RewardBook): void {
+    this.s.putRewardBook.run(
+      book.tokenId,
+      book.remaining.toString(),
+      book.graduatedHeight,
+      book.openHeight,
+      book.eligibleTotal.toString(),
+      book.vaultAtOpen.toString(),
+    );
+    this.s.delRewardHolders.run(book.tokenId);
+    for (const holder of book.holders) {
+      this.s.putRewardHolder.run(
+        book.tokenId,
+        holder.address,
+        holder.platformBalance.toString(),
+        holder.amount.toString(),
+        holder.claimed ? 1 : 0,
+      );
+    }
+  }
+
+  delReward(tokenId: Bytes): void {
+    this.s.delRewardHolders.run(tokenId);
+    this.s.delRewardBook.run(tokenId);
+  }
+
+  getBind(solanaOwner: Bytes): Bytes | undefined {
+    const row = this.s.getBind.get(solanaOwner);
+    return row ? (row.lmeow as Bytes) : undefined;
+  }
+
+  getBindByLmeow(lmeow: Bytes): Bytes | undefined {
+    const row = this.s.getBindByLmeow.get(lmeow);
+    return row ? (row.solana as Bytes) : undefined;
+  }
+
+  putBind(solanaOwner: Bytes, lmeow: Bytes): void {
+    const previous = this.getBindByLmeow(lmeow);
+    if (previous && Buffer.from(previous).toString('hex') !== Buffer.from(solanaOwner).toString('hex')) {
+      this.s.delBind.run(previous);
+    }
+    this.s.putBind.run(solanaOwner, lmeow);
+  }
+
+  delBind(solanaOwner: Bytes): void {
+    this.s.delBind.run(solanaOwner);
+  }
+
+  storedReward(tokenId: Bytes): StoredReward | null {
+    const book = this.getReward(tokenId);
+    if (!book) return null;
+    return {
+      remaining: book.remaining.toString(),
+      graduatedHeight: book.graduatedHeight,
+      openHeight: book.openHeight,
+      eligibleTotal: book.eligibleTotal.toString(),
+      vaultAtOpen: book.vaultAtOpen.toString(),
+      holders: book.holders.map((h) => ({
+        addr: Buffer.from(h.address).toString('hex'),
+        platform: h.platformBalance.toString(),
+        amount: h.amount.toString(),
+        claimed: h.claimed,
+      })),
+    };
   }
 
   getPool(tokenId: Bytes): Pool | undefined {
@@ -739,5 +931,7 @@ function tokenFromRow(r: Record<string, unknown>): Token {
     supply: BigInt(r.supply as string),
     createdHeight: Number(r.created),
     metadata: tokenBytes(r.metadata ?? new Uint8Array(0)),
+    mintable: Number(r.mintable ?? 0) === 1,
+    mintAuthority: tokenBytes(r.mint_authority ?? new Uint8Array(0)),
   };
 }

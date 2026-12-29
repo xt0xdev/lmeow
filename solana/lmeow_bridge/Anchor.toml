@@ -1,0 +1,19 @@
+[toolchain]
+anchor_version = "0.31.1"
+
+[features]
+resolution = true
+skip-lint = false
+
+[programs.localnet]
+lmeow_bridge = "GBATG78DgsEhaRGNeAYwvV5YmzVd2E8uYkavxQnJmJMW"
+
+[programs.devnet]
+lmeow_bridge = "GBATG78DgsEhaRGNeAYwvV5YmzVd2E8uYkavxQnJmJMW"
+
+[provider]
+cluster = "localnet"
+wallet = "../../data/testnet/solana-deployer.json"
+
+[scripts]
+test = "echo no anchor tests"

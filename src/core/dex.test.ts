@@ -16,9 +16,9 @@ import {
 } from './tx.ts';
 import { tokenIdOf } from './tokens.ts';
 import { isqrt, quoteSwap } from './dex.ts';
-import { toHex, utf8 } from './bytes.ts';
+import { fromHex, toHex, utf8 } from './bytes.ts';
 import { ConsensusError } from './errors.ts';
-import type { Account, Block, Bytes, Pool, StateDelta, StateReader, Token, Tx } from './types.ts';
+import type { Account, Block, Bytes, Pool, RewardBook, StateDelta, StateReader, Token, Tx } from './types.ts';
 
 const params = getParams('regtest');
 const alice = walletKeyFromSeed(new Uint8Array(32).fill(1));
@@ -32,6 +32,7 @@ class MemState implements StateReader {
   tokenBalances = new Map<string, bigint>();
   pools = new Map<string, Pool>();
   lpBalances = new Map<string, bigint>();
+  rewards = new Map<string, RewardBook>();
   getAccount(a: Bytes) {
     return this.accounts.get(toHex(a));
   }
@@ -58,6 +59,15 @@ class MemState implements StateReader {
   getLpBalance(a: Bytes, id: Bytes) {
     return this.lpBalances.get(`${toHex(a)}:${toHex(id)}`) ?? 0n;
   }
+  getReward(id: Bytes) {
+    return this.rewards.get(toHex(id));
+  }
+  listAccounts() {
+    return [...this.accounts.entries()].map(([hex, acct]) => ({ address: fromHex(hex), balance: acct.balance }));
+  }
+  listPools() {
+    return [...this.pools.values()];
+  }
   commit(d: StateDelta) {
     for (const [k, v] of d.accounts) this.accounts.set(k, v);
     for (const b of d.burns) this.burns.add(b);
@@ -69,6 +79,7 @@ class MemState implements StateReader {
       else this.pools.set(k, v);
     }
     for (const [k, v] of d.lpBalances) this.lpBalances.set(k, v);
+    for (const [k, v] of d.rewards ?? []) this.rewards.set(k, v);
   }
 }
 
@@ -138,13 +149,13 @@ test('DEX quotes, pool create, swap and remove apply on the ledger', () => {
   assert.equal(pool.lmeow, 10n * COIN);
   assert.equal(pool.token, 100_000n);
   assert.ok(s.getLpBalance(alice.address, id) > 0n);
-  assert.equal(s.getTokenBalance(alice.address, id), 900_000n);
+  assert.equal(s.getTokenBalance(alice.address, id), 850_000n);
 
   const swap = withFee((fee) =>
     signSwap(params, alice, { nonce: 2, tokenId: id, side: 0, amount: 1n * COIN, minOut: 1n, fee }),
   );
   s.commit(applyBlock(params, block(3, [swap]), s));
-  assert.ok(s.getTokenBalance(alice.address, id) > 900_000n);
+  assert.ok(s.getTokenBalance(alice.address, id) > 850_000n);
   assert.ok((s.getPool(id)?.lmeow ?? 0n) > 10n * COIN);
 
   const lp = s.getLpBalance(alice.address, id);

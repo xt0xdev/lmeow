@@ -1,18 +1,21 @@
 // Basic token launchpad and DEX for a local LMEOW node.
-// Usage: node src/launchpad/main.ts [--node http://127.0.0.1:29332] [--host 0.0.0.0] [--port 8080] [--faucet-file path]
+// Usage: node src/launchpad/main.ts [--node http://127.0.0.1:29332] [--host 127.0.0.1] [--port 8080] [--faucet-file path]
 import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomBytes } from 'node:crypto';
-import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { explorerPage, newExplorerCache } from '../monitor/explorer.ts';
-import { MAX_IMAGE_BYTES, readImage, storeImage } from './ipfs.ts';
+import { MAX_IMAGE_BYTES, parseImageKind, readImage, storeImage } from './ipfs.ts';
 import { SKIN_ICONS, loadSkin, skinFile } from '../skin/skin.ts';
 import {
   COIN,
   decodeAddress,
+  decodeSolanaOwner,
   encodeAddress,
+  encodeSolanaOwner,
+  fromHex,
   getParams,
   keyFromMnemonic,
   minFeeForTx,
@@ -23,12 +26,26 @@ import {
   signPoolLiquidity,
   signRemoveLiquidity,
   signSwap,
+  signMintableTokenCreate,
+  signTokenBurn,
   signTokenCreate,
+  signTokenMint,
   signTokenPayment,
+  signLmeowMultiSend,
+  signTokenMultiSend,
+  rewardBindMessage,
+  rewardClaimMessage,
+  signTokenRewardBind,
+  signTokenRewardClaim,
   toHex,
   utf8,
+  verifySolanaClaim,
 } from '../core/index.ts';
 import type { NetworkName, Params, Pool, WalletKey } from '../core/index.ts';
+import { LMEOW_CONFIRMATIONS_NEEDED, SOLANA_CONFIRMATIONS_NEEDED, readLmeowConfirmations, readSolanaConfirmations } from '../bridge/confirm.ts';
+import { MEMO_PREFIX, SOLANA_USDC_MINT } from '../bridge/deposit.ts';
+import { buildProgramDeposit } from '../bridge/program.ts';
+import { buildDepositTransaction, fundLocalUsdc, signatureStatus, submitSignedTransaction, usdcBalance, vaultUsdcAccount } from '../bridge/solana.ts';
 
 const ROOT = dirname(fileURLToPath(import.meta.url));
 const REPO = join(ROOT, '..', '..');
@@ -42,6 +59,7 @@ const STATIC: Record<string, { file: string; type: string }> = {
   '/dex': { file: 'index.html', type: 'text/html; charset=utf-8' },
   '/lp': { file: 'index.html', type: 'text/html; charset=utf-8' },
   '/swap': { file: 'index.html', type: 'text/html; charset=utf-8' },
+  '/bridge': { file: 'index.html', type: 'text/html; charset=utf-8' },
   '/faucet': { file: 'index.html', type: 'text/html; charset=utf-8' },
   '/wallet': { file: 'wallet.html', type: 'text/html; charset=utf-8' },
   '/wallet.html': { file: 'wallet.html', type: 'text/html; charset=utf-8' },
@@ -53,13 +71,34 @@ const STATIC: Record<string, { file: string; type: string }> = {
 const PAGE_HEADERS = {
   'cache-control': 'no-store',
   'x-content-type-options': 'nosniff',
-  'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+  'content-security-policy': "default-src 'none'; script-src 'self' chrome-extension: moz-extension:; style-src 'self'; img-src 'self' blob:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
   'referrer-policy': 'no-referrer',
   'permissions-policy': 'camera=(), microphone=(), geolocation=()',
 };
 const SKIN = loadSkin();
 const EXPLORER_CACHE = newExplorerCache();
 const MONITOR_PUBLIC = join(ROOT, '..', 'monitor', 'public');
+const WALLET_UI = join(REPO, 'extension');
+const WALLET_UI_FILES: Record<string, string> = {
+  'popup.css': 'text/css; charset=utf-8',
+  'popup.js': 'text/javascript; charset=utf-8',
+  'engine.js': 'text/javascript; charset=utf-8',
+  'wallet-crypto.js': 'text/javascript; charset=utf-8',
+  'web-host.js': 'text/javascript; charset=utf-8',
+  'web-provider.js': 'text/javascript; charset=utf-8',
+  'icon.png': 'image/png',
+};
+const DOWNLOADS = join(ROOT, 'downloads');
+const DOWNLOAD_FILES: Record<string, { file: string; type: string; name: string }> = {
+  '/download/lmeow-wallet-chrome.zip': { file: 'lmeow-wallet-chrome.zip', type: 'application/zip', name: 'lmeow-wallet-chrome.zip' },
+  '/download/lmeow-wallet.apk': { file: 'lmeow-wallet.apk', type: 'application/vnd.android.package-archive', name: 'lmeow-wallet.apk' },
+};
+const RPC_CORS = {
+  'access-control-allow-origin': '*',
+  'access-control-allow-methods': 'GET, POST, OPTIONS',
+  'access-control-allow-headers': 'content-type',
+  'access-control-max-age': '600',
+};
 let faucetBusy = Promise.resolve();
 let sessionFile: string | undefined;
 let openFile: string | undefined;
@@ -106,13 +145,130 @@ async function nodeJson(node: string, path: string, init?: RequestInit): Promise
   return body;
 }
 
+function solanaEnv(name: string): string | undefined {
+  if (process.env[name]) return process.env[name];
+  const path = join(REPO, 'data', 'testnet', 'solana.env');
+  if (!existsSync(path)) return undefined;
+  for (const line of readFileSync(path, 'utf8').split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#') || !trimmed.includes('=')) continue;
+    const [key, ...rest] = trimmed.split('=');
+    if (key === name) return rest.join('=').replace(/^['"]|['"]$/g, '');
+  }
+  return undefined;
+}
+
+function bridgeStatusFile(): Record<string, unknown> {
+  const path = join(REPO, 'data', 'testnet', 'bridge-status.json');
+  if (!existsSync(path)) return {};
+  try {
+    return JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+  } catch {
+    return {};
+  }
+}
+
+async function bridgeView(node: string): Promise<Record<string, unknown>> {
+  const saved = bridgeStatusFile();
+  let token: Record<string, unknown> | null = null;
+  try {
+    token = await nodeJson(node, '/token/USDC');
+  } catch {
+    token = null;
+  }
+  const vaultOwner = String(saved.vaultOwner || solanaEnv('SOLANA_VAULT_OWNER') || '');
+  const usdcMint = String(saved.usdcMint || solanaEnv('SOLANA_USDC_MINT') || SOLANA_USDC_MINT);
+  let vaultAta = String(saved.vaultAta || '');
+  if (!vaultAta && vaultOwner) {
+    try { vaultAta = vaultUsdcAccount(vaultOwner, usdcMint); } catch { vaultAta = ''; }
+  }
+  return {
+    tokenId: token ? String(token.id) : '',
+    ticker: token ? 'USDC' : '',
+    supply: token ? String(token.supply) : '0',
+    mintable: Boolean(token?.mintable),
+    mintAuthority: token ? String(token.mintAuthority || '') : '',
+    bridgeAddress: String(saved.bridgeAddress || ''),
+    vaultOwner,
+    vaultAta,
+    programId: String(saved.programId || solanaEnv('SOLANA_BRIDGE_PROGRAM') || ''),
+    usdcMint,
+    memo: MEMO_PREFIX + '<lmeow address>',
+    solanaConfirmationsNeeded: SOLANA_CONFIRMATIONS_NEEDED,
+    lmeowConfirmationsNeeded: LMEOW_CONFIRMATIONS_NEEDED,
+    depositsMinted: Number(saved.depositsMinted) || 0,
+    withdrawalsPaid: Number(saved.withdrawalsPaid) || 0,
+    withdrawalsWaiting: Number(saved.withdrawalsWaiting) || 0,
+    pendingDeposits: Array.isArray(saved.pendingDeposits) ? saved.pendingDeposits : [],
+    pendingWithdrawals: Array.isArray(saved.pendingWithdrawals) ? saved.pendingWithdrawals : [],
+    canRelease: Boolean(saved.canRelease),
+    note: String(saved.note || ''),
+    localUsdc: localSolanaRpc(),
+  };
+}
+
+function localSolanaRpc(): boolean {
+  const rpc = solanaEnv('SOLANA_RPC_URL') || '';
+  return rpc.startsWith('http://127.0.0.1:') || rpc.startsWith('http://localhost:');
+}
+
+function localDeployerSecret(): Uint8Array {
+  const path = join(REPO, 'data', 'testnet', 'solana-deployer.json');
+  if (!existsSync(path)) throw new Error('the local Solana deployer key is missing');
+  const bytes = Uint8Array.from(JSON.parse(readFileSync(path, 'utf8')) as number[]);
+  if (bytes.length !== 64) throw new Error('the local Solana deployer key is not valid');
+  return bytes.subarray(0, 32);
+}
+
 function send(res: ServerResponse, status: number, body: unknown, type = 'application/json', head = false): void {
   const buf = Buffer.isBuffer(body) ? body : Buffer.from(typeof body === 'string' ? body : JSON.stringify(body));
   res.writeHead(status, { ...PAGE_HEADERS, 'content-type': type, 'content-length': buf.length });
   res.end(head ? undefined : buf);
 }
 
+function sendRpc(res: ServerResponse, status: number, body: unknown, head = false): void {
+  const buf = Buffer.from(typeof body === 'string' ? body : JSON.stringify(body));
+  res.writeHead(status, {
+    ...PAGE_HEADERS,
+    ...RPC_CORS,
+    'content-type': 'application/json; charset=utf-8',
+    'content-length': buf.length,
+  });
+  res.end(head ? undefined : buf);
+}
+
+function rpcAccountPath(pathname: string): string | null {
+  const match = /^\/rpc\/account\/([0-9a-z]{8,128})(\/tokens)?$/.exec(pathname);
+  return match ? `/account/${match[1]}${match[2] ?? ''}` : null;
+}
+
+async function proxyNode(node: string, path: string, init?: RequestInit): Promise<{ status: number; body: string }> {
+  const res = await fetch(node + path, { ...init, signal: AbortSignal.timeout(8000) });
+  return { status: res.status, body: await res.text() };
+}
+
+function sendDownload(res: ServerResponse, pathname: string, head: boolean): boolean {
+  const entry = DOWNLOAD_FILES[pathname];
+  if (!entry) return false;
+  const path = join(DOWNLOADS, entry.file);
+  if (!existsSync(path)) {
+    send(res, 404, 'That wallet download is not packed yet.', 'text/plain; charset=utf-8', head);
+    return true;
+  }
+  const body = readFileSync(path);
+  res.writeHead(200, {
+    ...PAGE_HEADERS,
+    'content-type': entry.type,
+    'content-length': body.length,
+    'content-disposition': `attachment; filename="${entry.name}"`,
+    'x-download-bytes': String(statSync(path).size),
+  });
+  res.end(head ? undefined : body);
+  return true;
+}
+
 function sendFile(res: ServerResponse, pathname: string, head: boolean): boolean {
+  if (sendDownload(res, pathname, head)) return true;
   const entry = STATIC[pathname];
   if (entry) {
     send(res, 200, readFileSync(join(ROOT, entry.file), 'utf8'), entry.type, head);
@@ -121,6 +277,15 @@ function sendFile(res: ServerResponse, pathname: string, head: boolean): boolean
   const skin = skinFile(SKIN, pathname);
   if (skin) {
     send(res, 200, skin.body, skin.type, head);
+    return true;
+  }
+  if (pathname.startsWith('/wallet-ui/')) {
+    const name = pathname.slice('/wallet-ui/'.length);
+    const type = WALLET_UI_FILES[name];
+    if (!type || name.includes('/') || name.includes('..')) return false;
+    const body = readFileSync(join(WALLET_UI, name));
+    res.writeHead(200, { ...PAGE_HEADERS, 'content-type': type, 'content-length': body.length });
+    res.end(head ? undefined : body);
     return true;
   }
   if (pathname === '/static/style.css' || pathname === '/static/refresh.js') {
@@ -154,6 +319,7 @@ ${SKIN_ICONS}
    <a href="/" data-tab-link="launch">Launchpad</a>
    <a href="/lp" data-tab-link="lp">LP</a>
    <a href="/swap" data-tab-link="swap">Swap</a>
+   <a href="/bridge" data-tab-link="bridge">Bridge</a>
    <a href="/faucet" data-tab-link="faucet">Faucet</a>
    <a href="/wallet" data-tab-link="wallet">Wallet</a>
    <a href="/explorer" data-tab-link="explorer" aria-current="page">Explorer</a>
@@ -164,6 +330,8 @@ ${SKIN_ICONS}
     <span id="walletLabel">Connect wallet</span>
    </button>
    <div class="wallet-menu ph-menu" id="walletMenu" hidden>
+    <button type="button" class="action primary" id="connectExtBtn">Connect LMEOW Wallet</button>
+    <p class="connect-ext-hint" id="connectExtHint">Use the Chrome extension, or open this site in the Android wallet dApp browser.</p>
     <div class="ph-select">
      <button type="button" class="ph-select-btn" id="walletSelectBtn" aria-haspopup="listbox" aria-expanded="false">
       <span class="ph-token-icon" id="walletSelectIcon">1</span>
@@ -340,11 +508,11 @@ function walletForAddress(address: string): { session: string; address: string; 
   return undefined;
 }
 
-function openWallets(): Array<{ session: string; address: string; mnemonic: string }> {
-  const out: Array<{ session: string; address: string; mnemonic: string }> = [];
+function openWallets(): Array<{ address: string }> {
+  const out: Array<{ address: string }> = [];
   for (const address of openAddresses) {
     const found = walletForAddress(address);
-    if (found) out.push({ session: found.session, address: found.address, mnemonic: found.mnemonic });
+    if (found) out.push({ address: found.address });
   }
   return out;
 }
@@ -431,16 +599,9 @@ async function submit(node: string, txHex: string): Promise<string> {
 
 function sessionKey(body: Record<string, unknown>): WalletKey {
   const id = typeof body.session === 'string' ? body.session.trim() : '';
-  if (id) {
-    const key = sessions.get(id);
-    if (key) return key;
-  }
-  const address = typeof body.address === 'string' ? body.address.trim() : '';
-  if (address) {
-    const found = walletForAddress(address);
-    if (found) return found.key;
-    throw new Error('this launchpad has no stored words for that address');
-  }
+  if (!id) throw new Error('unknown session, create a wallet first');
+  const key = sessions.get(id);
+  if (key) return key;
   throw new Error('unknown session, create a wallet first');
 }
 
@@ -463,6 +624,36 @@ async function main(): Promise<void> {
     try {
       const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
       const read = req.method === 'GET' || req.method === 'HEAD';
+      if (url.pathname === '/rpc' || url.pathname.startsWith('/rpc/')) {
+        if (req.method === 'OPTIONS') {
+          res.writeHead(204, { ...PAGE_HEADERS, ...RPC_CORS });
+          res.end();
+          return;
+        }
+        if (read && url.pathname === '/rpc/status') {
+          const proxied = await proxyNode(opts.node, '/status');
+          return sendRpc(res, proxied.status, proxied.body, req.method === 'HEAD');
+        }
+        const accountPath = read ? rpcAccountPath(url.pathname) : null;
+        if (accountPath) {
+          const proxied = await proxyNode(opts.node, accountPath);
+          return sendRpc(res, proxied.status, proxied.body, req.method === 'HEAD');
+        }
+        if (req.method === 'POST' && url.pathname === '/rpc/tx') {
+          const body = await readBody(req);
+          const hex = textField(body, 'hex').toLowerCase();
+          if (!/^[0-9a-f]+$/.test(hex) || hex.length < 16 || hex.length > 100_000 || hex.length % 2 !== 0) {
+            return sendRpc(res, 400, { error: 'transaction hex is not valid' });
+          }
+          const proxied = await proxyNode(opts.node, '/tx', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ hex }),
+          });
+          return sendRpc(res, proxied.status, proxied.body);
+        }
+        return sendRpc(res, 404, { error: 'not found' });
+      }
       if (read && url.pathname === '/dex') {
         res.writeHead(303, { ...PAGE_HEADERS, location: '/swap' });
         res.end();
@@ -506,7 +697,7 @@ async function main(): Promise<void> {
       }
       if (req.method === 'POST' && url.pathname === '/api/ipfs') {
         const bytes = await readBytes(req, MAX_IMAGE_BYTES);
-        return send(res, 200, storeImage(REPO, bytes));
+        return send(res, 200, storeImage(REPO, bytes, parseImageKind(url.searchParams.get('kind'))));
       }
       if (read && url.pathname === '/api/status') {
         const status = await nodeJson(opts.node, '/status');
@@ -545,7 +736,10 @@ async function main(): Promise<void> {
         const key = sessionKey(body);
         const address = encodeAddress(params, key.address);
         const found = walletForAddress(address);
-        return send(res, 200, { session: found?.session || (typeof body.session === 'string' ? body.session : ''), address, mnemonic: found?.mnemonic });
+        if (!found || found.session !== (typeof body.session === 'string' ? body.session.trim() : '')) {
+          throw new Error('unknown session, create a wallet first');
+        }
+        return send(res, 200, { session: found.session, address });
       }
       if (read && url.pathname === '/api/open') {
         return send(res, 200, { wallets: openWallets() }, 'application/json', req.method === 'HEAD');
@@ -578,15 +772,14 @@ async function main(): Promise<void> {
         const key = keyFromMnemonic(mnemonic, 0);
         const session = randomBytes(16).toString('hex');
         remember(session, mnemonic, key);
-        return send(res, 200, { session, address: encodeAddress(params, key.address), mnemonic });
+        return send(res, 200, { session, address: encodeAddress(params, key.address) });
       }
       if (req.method === 'POST' && url.pathname === '/api/reopen') {
         const body = await readBody(req);
-        const address = textField(body, 'address');
-        const found = walletForAddress(address);
-        if (!found) throw new Error('this launchpad has no stored words for that address');
-        rememberOpen(found.address);
-        return send(res, 200, { session: found.session, address: found.address, mnemonic: found.mnemonic });
+        const key = sessionKey(body);
+        const address = encodeAddress(params, key.address);
+        rememberOpen(address);
+        return send(res, 200, { session: typeof body.session === 'string' ? body.session.trim() : '', address });
       }
       if (req.method === 'POST' && url.pathname === '/api/faucet') {
         if (!faucet) throw new Error('this launchpad has no faucet');
@@ -683,27 +876,243 @@ async function main(): Promise<void> {
         const name = textField(body, 'name');
         if (body.decimals !== undefined && Number(body.decimals) !== 6) throw new Error('tokens use 6 decimals');
         const decimals = 6;
-        const wholeSupply = String(body.supply ?? '1000000');
+        const mintable = body.mintable === true || body.mintable === 'true';
+        const wholeSupply = String(body.supply ?? (mintable ? '0' : '1000000'));
         if (!/^\d+$/.test(wholeSupply)) throw new Error('starting supply must be a whole number');
         const supply = BigInt(wholeSupply) * 10n ** BigInt(decimals);
-        if (supply <= 0n || supply > 18446744073709551615n) throw new Error('that supply is too large for these decimals');
+        if ((!mintable && supply <= 0n) || supply > 18446744073709551615n) throw new Error('that supply is too large for these decimals');
         const metadataText = typeof body.metadata === 'string' ? body.metadata.trim() : '';
         const metadata = utf8(metadataText);
         if (metadata.length > params.maxTokenMetadataBytes) throw new Error(`metadata must be ${params.maxTokenMetadataBytes} bytes or less`);
         const address = encodeAddress(params, key.address);
         const acct = await account(opts.node, address);
-        const draft = signTokenCreate(params, key, { nonce: acct.pendingNonce, ticker: utf8(ticker), name: utf8(name), decimals, supply, fee: 0n, metadata });
-        const tx = signTokenCreate(params, key, {
-          nonce: acct.pendingNonce,
-          ticker: utf8(ticker),
-          name: utf8(name),
-          decimals,
-          supply,
-          fee: minFeeForTx(params, draft),
-          metadata,
-        });
+        const fields = { nonce: acct.pendingNonce, ticker: utf8(ticker), name: utf8(name), decimals, supply, fee: 0n, metadata };
+        const draft = mintable ? signMintableTokenCreate(params, key, fields) : signTokenCreate(params, key, fields);
+        const signed = { ...fields, fee: minFeeForTx(params, draft) };
+        const tx = mintable ? signMintableTokenCreate(params, key, signed) : signTokenCreate(params, key, signed);
         const txid = await submit(opts.node, toHex(serializeTx(tx)));
         return send(res, 200, { txid, ticker });
+      }
+      if (req.method === 'POST' && url.pathname === '/api/mint') {
+        const body = await readBody(req);
+        const key = sessionKey(body);
+        const tokenId = Buffer.from(textField(body, 'tokenId'), 'hex');
+        const listed = await nodeJson(opts.node, `/token/${toHex(tokenId)}`);
+        if (!listed.mintable) throw new Error('that token is not mintable');
+        const amount = tokenAmount(textField(body, 'amount'), Number(listed.decimals));
+        const toText = typeof body.to === 'string' && body.to.trim() !== '' ? body.to.trim() : encodeAddress(params, key.address);
+        const to = decodeAddress(params, toText);
+        const mintId = randomBytes(64);
+        const address = encodeAddress(params, key.address);
+        const acct = await account(opts.node, address);
+        const draft = signTokenMint(params, key, { nonce: acct.pendingNonce, to, tokenId, amount, mintId, fee: 0n });
+        const tx = signTokenMint(params, key, {
+          nonce: acct.pendingNonce,
+          to,
+          tokenId,
+          amount,
+          mintId,
+          fee: minFeeForTx(params, draft),
+        });
+        const txid = await submit(opts.node, toHex(serializeTx(tx)));
+        return send(res, 200, { txid, mintId: toHex(mintId) });
+      }
+      if (req.method === 'POST' && url.pathname === '/api/burn') {
+        const body = await readBody(req);
+        const key = sessionKey(body);
+        const tokenId = Buffer.from(textField(body, 'tokenId'), 'hex');
+        const listed = await nodeJson(opts.node, `/token/${toHex(tokenId)}`);
+        if (!listed.mintable) throw new Error('that token is not mintable');
+        const amount = tokenAmount(textField(body, 'amount'), Number(listed.decimals));
+        const burnId = typeof body.burnId === 'string' && /^[0-9a-fA-F]{128}$/.test(body.burnId.trim())
+          ? fromHex(body.burnId.trim().toLowerCase())
+          : randomBytes(64);
+        const address = encodeAddress(params, key.address);
+        const acct = await account(opts.node, address);
+        const draft = signTokenBurn(params, key, { nonce: acct.pendingNonce, tokenId, amount, burnId, fee: 0n });
+        const tx = signTokenBurn(params, key, {
+          nonce: acct.pendingNonce,
+          tokenId,
+          amount,
+          burnId,
+          fee: minFeeForTx(params, draft),
+        });
+        const txid = await submit(opts.node, toHex(serializeTx(tx)));
+        return send(res, 200, { txid, burnId: toHex(burnId) });
+      }
+      if (req.method === 'POST' && url.pathname === '/api/airdrop') {
+        const body = await readBody(req);
+        const key = sessionKey(body);
+        const asset = textField(body, 'asset');
+        const lines = textField(body, 'lines').split(/\n/).map((line) => line.trim()).filter(Boolean);
+        if (lines.length < 2 || lines.length > params.maxMultiSendOutputs) {
+          throw new Error(`an airdrop needs 2 to ${params.maxMultiSendOutputs} recipients`);
+        }
+        let decimals = 8;
+        let tokenId: Uint8Array | undefined;
+        if (asset !== 'lmeow') {
+          tokenId = Buffer.from(asset, 'hex');
+          const listed = await nodeJson(opts.node, `/token/${asset}`);
+          decimals = Number(listed.decimals);
+        }
+        const outputs = lines.map((line) => {
+          const parts = line.split(/\s+/);
+          if (parts.length !== 2) throw new Error('each airdrop line needs an address and an amount');
+          return {
+            to: decodeAddress(params, parts[0]),
+            amount: asset === 'lmeow' ? coins(parts[1]) : tokenAmount(parts[1], decimals),
+          };
+        });
+        const address = encodeAddress(params, key.address);
+        const acct = await account(opts.node, address);
+        const fields = { nonce: acct.pendingNonce, outputs, fee: 0n, tokenId };
+        const draft = tokenId ? signTokenMultiSend(params, key, fields) : signLmeowMultiSend(params, key, fields);
+        const tx = tokenId
+          ? signTokenMultiSend(params, key, { ...fields, fee: minFeeForTx(params, draft) })
+          : signLmeowMultiSend(params, key, { ...fields, fee: minFeeForTx(params, draft) });
+        const txid = await submit(opts.node, toHex(serializeTx(tx)));
+        return send(res, 200, { txid });
+      }
+      if (read && url.pathname === '/api/bridge') {
+        return send(res, 200, await bridgeView(opts.node), 'application/json', req.method === 'HEAD');
+      }
+      if (read && url.pathname === '/api/bridge/balance') {
+        const owner = url.searchParams.get('owner') ?? '';
+        decodeSolanaOwner(owner);
+        const view = await bridgeView(opts.node);
+        const rpcUrl = solanaEnv('SOLANA_RPC_URL') || 'https://api.mainnet-beta.solana.com';
+        return send(res, 200, await usdcBalance(rpcUrl, owner, String(view.usdcMint)), 'application/json', req.method === 'HEAD');
+      }
+      if (read && url.pathname === '/api/bridge/solana-tx') {
+        const signature = url.searchParams.get('signature') ?? '';
+        if (!signature) throw new Error('signature is required');
+        const rpcUrl = solanaEnv('SOLANA_RPC_URL') || 'https://api.mainnet-beta.solana.com';
+        const view = readSolanaConfirmations(await signatureStatus(rpcUrl, signature));
+        return send(res, 200, { signature, ...view }, 'application/json', req.method === 'HEAD');
+      }
+      if (read && url.pathname.startsWith('/api/bridge/lmeow-tx/')) {
+        const txid = url.pathname.slice('/api/bridge/lmeow-tx/'.length);
+        const found = await nodeJson(opts.node, `/tx/${txid}`);
+        const view = readLmeowConfirmations(Number(found.confirmations) || 0, Boolean(found.mempool));
+        return send(res, 200, { txid, height: found.height, ...view }, 'application/json', req.method === 'HEAD');
+      }
+      if (req.method === 'POST' && url.pathname === '/api/bridge/deposit') {
+        const body = await readBody(req);
+        const view = await bridgeView(opts.node);
+        if (!view.mintable) throw new Error('USDC is not launched on this chain yet');
+        const vaultOwner = String(view.vaultOwner || '');
+        if (!vaultOwner) throw new Error('the Solana vault is not configured yet');
+        const lmeowAddress = textField(body, 'lmeowAddress');
+        decodeAddress(params, lmeowAddress);
+        const payer = textField(body, 'solanaOwner');
+        decodeSolanaOwner(payer);
+        const amount = tokenAmount(textField(body, 'amount'), 6);
+        const rpcUrl = solanaEnv('SOLANA_RPC_URL') || 'https://api.mainnet-beta.solana.com';
+        const programId = String(view.programId || '');
+        const built = programId
+          ? await buildProgramDeposit({
+            rpcUrl,
+            payer,
+            programId,
+            usdcMint: String(view.usdcMint),
+            amount,
+            lmeowAddress,
+          })
+          : await buildDepositTransaction({
+            rpcUrl,
+            payer,
+            vaultOwner,
+            amount,
+            memo: MEMO_PREFIX + lmeowAddress,
+            usdcMint: String(view.usdcMint),
+          });
+        return send(res, 200, built);
+      }
+      if (req.method === 'POST' && url.pathname === '/api/bridge/submit') {
+        const body = await readBody(req);
+        const rpcUrl = solanaEnv('SOLANA_RPC_URL') || 'https://api.mainnet-beta.solana.com';
+        const encoding = body.encoding === 'base64' ? 'base64' : 'base58';
+        const signature = await submitSignedTransaction(rpcUrl, textField(body, 'transaction'), encoding);
+        return send(res, 200, { signature });
+      }
+      if (req.method === 'POST' && url.pathname === '/api/bridge/faucet') {
+        if (!localSolanaRpc()) throw new Error('test USDC is only available on the local Solana network');
+        const body = await readBody(req);
+        const owner = textField(body, 'solanaOwner');
+        decodeSolanaOwner(owner);
+        const view = await bridgeView(opts.node);
+        const rpcUrl = solanaEnv('SOLANA_RPC_URL') || '';
+        const funded = await fundLocalUsdc({
+          rpcUrl,
+          payerSecret: localDeployerSecret(),
+          owner,
+          usdcMint: String(view.usdcMint),
+          amount: 100_000_000n,
+        });
+        return send(res, 200, { ...funded, amount: '100000000' });
+      }
+      if (read && url.pathname === '/api/rewards') {
+        const token = url.searchParams.get('token') ?? '';
+        return send(res, 200, await nodeJson(opts.node, `/token/${encodeURIComponent(token)}/rewards`), 'application/json', req.method === 'HEAD');
+      }
+      if (req.method === 'POST' && url.pathname === '/api/bind') {
+        const body = await readBody(req);
+        if (typeof body.solanaSecret === 'string' && body.solanaSecret.trim()) {
+          throw new Error('sign the Solana bind in the browser; do not send the Solana secret');
+        }
+        const key = sessionKey(body);
+        const ownerText = textField(body, 'solanaOwner');
+        const solanaOwner = /^[0-9a-fA-F]{64}$/.test(ownerText) ? fromHex(ownerText.toLowerCase()) : decodeSolanaOwner(ownerText);
+        const solanaSignature = fromHex(textField(body, 'solanaSignature').toLowerCase());
+        const message = rewardBindMessage(params, key.address, solanaOwner);
+        if (!verifySolanaClaim(solanaOwner, message, solanaSignature)) throw new Error('the Solana holder signature does not verify');
+        const address = encodeAddress(params, key.address);
+        const acct = await account(opts.node, address);
+        const draft = signTokenRewardBind(params, key, { nonce: acct.pendingNonce, fee: 0n, solanaOwner, solanaSignature });
+        const tx = signTokenRewardBind(params, key, {
+          nonce: acct.pendingNonce,
+          fee: minFeeForTx(params, draft),
+          solanaOwner,
+          solanaSignature,
+        });
+        const txid = await submit(opts.node, toHex(serializeTx(tx)));
+        return send(res, 200, { txid, lmeow: address, solanaOwner: encodeSolanaOwner(solanaOwner) });
+      }
+      if (req.method === 'POST' && url.pathname === '/api/claim') {
+        const body = await readBody(req);
+        if (typeof body.solanaSecret === 'string' && body.solanaSecret.trim()) {
+          throw new Error('sign the Solana claim in the browser; do not send the Solana secret');
+        }
+        const key = sessionKey(body);
+        const tokenId = Buffer.from(textField(body, 'tokenId'), 'hex');
+        const rewards = await nodeJson(opts.node, `/token/${toHex(tokenId)}/rewards`);
+        if (rewards.openHeight === null || rewards.openHeight === undefined) throw new Error('the oracle has not published the Solana snapshot yet');
+        const ownerText = textField(body, 'solanaOwner');
+        const solanaOwner = /^[0-9a-fA-F]{64}$/.test(ownerText) ? fromHex(ownerText.toLowerCase()) : decodeSolanaOwner(ownerText);
+        const solanaSignature = fromHex(textField(body, 'solanaSignature').toLowerCase());
+        const ownerBase58 = encodeSolanaOwner(solanaOwner);
+        const row = Array.isArray(rewards.holders) ? rewards.holders.find((h: { owner?: string }) => h.owner === ownerBase58) : undefined;
+        if (!row) throw new Error('this Solana wallet was not in the holder snapshot');
+        if (row.claimed) throw new Error('this Solana wallet already claimed that reward');
+        if (!row.lmeow) throw new Error('bind this Solana wallet to a LMEOW address first');
+        if (row.lmeow !== encodeAddress(params, key.address)) throw new Error('this reward pays the LMEOW address bound to that Solana wallet');
+        const amount = BigInt(String(row.amount));
+        if (amount <= 0n) throw new Error('this snapshot share rounds to zero');
+        const message = rewardClaimMessage(params, tokenId, key.address, amount, solanaOwner);
+        if (!verifySolanaClaim(solanaOwner, message, solanaSignature)) throw new Error('the Solana holder signature does not verify');
+        const address = encodeAddress(params, key.address);
+        const acct = await account(opts.node, address);
+        const draft = signTokenRewardClaim(params, key, { nonce: acct.pendingNonce, tokenId, amount, fee: 0n, solanaOwner, solanaSignature });
+        const tx = signTokenRewardClaim(params, key, {
+          nonce: acct.pendingNonce,
+          tokenId,
+          amount,
+          fee: minFeeForTx(params, draft),
+          solanaOwner,
+          solanaSignature,
+        });
+        const txid = await submit(opts.node, toHex(serializeTx(tx)));
+        return send(res, 200, { txid, amount: amount.toString() });
       }
       if (req.method === 'POST' && url.pathname === '/api/liquidity') {
         const body = await readBody(req);

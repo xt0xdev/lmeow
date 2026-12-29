@@ -66,6 +66,23 @@ export function checkMetadata(params: Params, metadata: Bytes): void {
   if (text.trim() === '') fail('bad-token-metadata', 'metadata must not be blank');
 }
 
+export function tokensEqual(a: Token, b: Token): boolean {
+  return tokenIdentityEqual(a, b) && a.supply === b.supply;
+}
+
+// True when every field except supply matches. Mint and burn may change supply only.
+export function tokenIdentityEqual(a: Token, b: Token): boolean {
+  return a.decimals === b.decimals
+    && a.createdHeight === b.createdHeight
+    && Boolean(a.mintable) === Boolean(b.mintable)
+    && Buffer.from(a.id).equals(Buffer.from(b.id))
+    && Buffer.from(a.issuer).equals(Buffer.from(b.issuer))
+    && Buffer.from(a.ticker).equals(Buffer.from(b.ticker))
+    && Buffer.from(a.name).equals(Buffer.from(b.name))
+    && Buffer.from(a.metadata ?? []).equals(Buffer.from(b.metadata ?? []))
+    && Buffer.from(a.mintAuthority ?? []).equals(Buffer.from(b.mintAuthority ?? []));
+}
+
 export function tokenFromCreate(
   issuer: Bytes,
   nonce: number,
@@ -75,6 +92,8 @@ export function tokenFromCreate(
   supply: bigint,
   height: number,
   metadata: Bytes = new Uint8Array(0),
+  mintable = false,
+  mintAuthority: Bytes = new Uint8Array(0),
 ): Token {
   return {
     id: tokenIdOf(issuer, nonce, ticker),
@@ -85,5 +104,7 @@ export function tokenFromCreate(
     supply,
     createdHeight: height,
     metadata,
+    mintable,
+    mintAuthority: mintable ? mintAuthority : new Uint8Array(0),
   };
 }

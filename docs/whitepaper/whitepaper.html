@@ -1,0 +1,1402 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>The LMEOW Upgrade — Technical overview</title>
+<link rel="stylesheet" href="whitepaper.css">
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="wm" viewBox="0 0 584 108">
+      <g transform="translate(23 1) skewX(-12)">
+        <path d="M0 0H36V76H87V106H0Z"/>
+        <path d="M93 0H133L155 43L177 0H217V106H183V51L162 91H148L127 51V106H93Z"/>
+        <path d="M225 0H322L311 27H259V40H309V65H259V79H318V106H225Z"/>
+        <path fill-rule="evenodd" d="M343 0H418L434 16V88L416 106H341L325 90V18ZM364 29L360 33V77H395L399 73V29Z"/>
+        <path d="M441 0H472L476 58L493 14H511L526 58L531 0H561L549 106H516L501 67L485 106H452Z"/>
+      </g>
+    </symbol>
+    <marker id="am" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#69ffce"/></marker>
+    <marker id="av" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#bc99ff"/></marker>
+    <marker id="ap" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#ffb273"/></marker>
+    <marker id="ab" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#7fb8ff"/></marker>
+    <marker id="ad" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#9493b3"/></marker>
+    <linearGradient id="gUsdc" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9ccbff"/><stop offset="1" stop-color="#3f86e0"/></linearGradient>
+    <linearGradient id="gMint" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#a6ffe2"/><stop offset="1" stop-color="#2fc79a"/></linearGradient>
+    <linearGradient id="gViolet" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#d6c2ff"/><stop offset="1" stop-color="#8157e6"/></linearGradient>
+    <linearGradient id="gPeach" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffd3ad"/><stop offset="1" stop-color="#f08a3c"/></linearGradient>
+  </defs>
+</svg>
+
+<!-- 1 · COVER -->
+<section class="page cover">
+  <div class="glow"></div>
+  <img class="hero" src="../lmeow.jpg" alt="">
+  <div class="fade"></div>
+  <div class="body">
+    <div class="kicker">Technical overview · Developer copy</div>
+    <h1>The LMEOW<br><em>Upgrade</em></h1>
+    <p class="sub">Native tokens, the Legendary.fun launchpad, LegendSwap, a USDC bridge to Solana, holder rewards and three aligned wallets. All on one quantum-resistant chain.</p>
+    <div class="chips">
+      <span>Native tokens</span><span>Legendary.fun</span><span>LegendSwap</span><span>USDC bridge</span><span>Multi-send</span><span>Holder rewards</span><span>Wallet binding</span><span>Web · Chrome · Android</span>
+    </div>
+  </div>
+  <div class="cstats">
+    <div><span>Proof of work</span><b>Scrypt</b></div>
+    <div><span>Signatures</span><b>ML-DSA-65 + SLH-DSA</b></div>
+    <div><span>Block time</span><b>1 minute</b></div>
+    <div><span>Gas</span><b>LMEOW</b></div>
+  </div>
+  <div class="foot">
+    <svg viewBox="0 0 584 108"><use href="#wm"/></svg>
+    <div class="mono">December 2026<br>lmeow.org · legendary.fun</div>
+  </div>
+</section>
+
+<!-- 2 · AT A GLANCE -->
+<section class="page">
+  <div class="ph"><div class="sec"><b>00</b>The upgrade at a glance</div><svg viewBox="0 0 584 108"><use href="#wm"/></svg></div>
+  <h1 class="t">One chain.<br><em>A whole ecosystem.</em></h1>
+  <p class="lede">The upgrade turns LMEOW from a quantum-resistant coin into a full token economy. Every feature here is part of the chain's own rules, so it settles with the same proof of work and the same post-quantum signatures as LMEOW itself.</p>
+
+  <div class="grid g4">
+    <div class="card tm"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.500"/></svg><h3>Native tokens</h3><p>Launch a token in one transaction. Name, ticker, supply, image, banner and website live on the chain.</p></div>
+    <div class="card tv"><svg class="ico v" viewBox="0 0 24 24"><path d="M12 3c3 2 5 5.500 5 9l-2 4H9l-2-4c0-3.500 2-7 5-9z"/><circle cx="12" cy="10" r="1.600"/><path d="M9.500 16l-1.500 4M14.500 16l1.500 4M12 16v5"/></svg><h3>Legendary.fun</h3><p>One launchpad for Solana and LMEOW. Pick a chain, launch, and trade from the same screen.</p></div>
+    <div class="card tm"><svg class="ico" viewBox="0 0 24 24"><path d="M4 8h15l-3.500-3.500M20 16H5l3.500 3.500"/></svg><h3>LegendSwap</h3><p>A constant-product exchange built into the chain. Swap, add liquidity and remove liquidity.</p></div>
+    <div class="card tb"><svg class="ico bl" viewBox="0 0 24 24"><path d="M2.500 17h19M5 17V8M19 17V8M5 8c3 5.500 11 5.500 14 0M8.500 17v-5.300M15.500 17v-5.300M12 17v-4.500"/></svg><h3>USDC bridge</h3><p>USDC moves between Solana and LMEOW at 1:1. It is the single asset that crosses.</p></div>
+    <div class="card tp"><svg class="ico p" viewBox="0 0 24 24"><circle cx="5" cy="12" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="19" cy="12" r="2"/><circle cx="19" cy="19" r="2"/><path d="M7 12h10M6.800 11l10.400-5M6.800 13l10.400 5"/></svg><h3>Multi-send</h3><p>Pay up to 64 addresses with one signature and one fee. Made for airdrops and payouts.</p></div>
+    <div class="card tp"><svg class="ico p" viewBox="0 0 24 24"><path d="M12 3l2.700 5.700 6.100.800-4.500 4.200 1.200 6.100L12 16.800l-5.500 3 1.200-6.100-4.500-4.200 6.100-.800z"/></svg><h3>Holder rewards</h3><p>4% of every launch goes to holders of the Legendary token on Solana.</p></div>
+    <div class="card tv"><svg class="ico v" viewBox="0 0 24 24"><path d="M10 14a4 4 0 005.700 0l3-3a4 4 0 00-5.700-5.700l-1 1"/><path d="M14 10a4 4 0 00-5.700 0l-3 3a4 4 0 005.700 5.700l1-1"/></svg><h3>Wallet binding</h3><p>A Legendary wallet and a LMEOW address bind with a signature from each chain.</p></div>
+    <div class="card tm"><svg class="ico" viewBox="0 0 24 24"><path d="M3 7.500h15a3 3 0 013 3v6.500a3 3 0 01-3 3H6a3 3 0 01-3-3zM3 7.500a3 3 0 013-3h10.500M16 13.800h2"/></svg><h3>Three wallets</h3><p>Web, Chrome and Android share one design, one recovery phrase and one dApp connection.</p></div>
+  </div>
+
+  <div class="stats mt2">
+    <div class="stat"><div class="n">1 min</div><div class="l">Block time</div></div>
+    <div class="stat"><div class="n">15</div><div class="l">New transaction types</div></div>
+    <div class="stat"><div class="n">0.3%</div><div class="l">Swap fee, paid to liquidity</div></div>
+    <div class="stat"><div class="n">95 / 4 / 1</div><div class="l">Launch split</div></div>
+    <div class="stat"><div class="n">64</div><div class="l">Recipients per multi-send</div></div>
+    <div class="stat"><div class="n">1 : 1</div><div class="l">USDC backing</div></div>
+  </div>
+
+  <h2 class="mt2">In this document</h2>
+  <div class="toc">
+    <div><b>01</b>Ecosystem map<i>03</i></div>
+    <div><b>07</b>Multi-send<i>13</i></div>
+    <div><b>02</b>The chain underneath<i>04</i></div>
+    <div><b>08</b>Holder rewards for Legendary holders<i>14</i></div>
+    <div><b>03</b>Transaction map and token types<i>05</i></div>
+    <div><b>09</b>Binding a Legendary wallet to LMEOW<i>15</i></div>
+    <div><b>04</b>Legendary.fun and the launch lifecycle<i>07</i></div>
+    <div><b>10</b>Wallets and dApp connection<i>16</i></div>
+    <div><b>05</b>LegendSwap and liquidity<i>09</i></div>
+    <div><b>11</b>Developer reference<i>18</i></div>
+    <div><b>06</b>The USDC bridge<i>11</i></div>
+    <div><b>12</b>Security by design<i>19</i></div>
+  </div>
+  <div class="pf"><span>LMEOW · The Upgrade · Technical overview</span><span class="n">02</span></div>
+</section>
+
+<!-- 3 · ECOSYSTEM MAP -->
+<section class="page">
+  <div class="ph"><div class="sec"><b>01</b>Ecosystem map</div><svg viewBox="0 0 584 108"><use href="#wm"/></svg></div>
+  <h1 class="t">How the pieces <em>fit together</em></h1>
+  <p class="lede">Solana is where Legendary.fun, USDC and Legendary token holders live. The LMEOW chain is where tokens launch, trade and pay rewards. Three links join the two sides: the USDC bridge, the holder oracle and the wallet bind.</p>
+
+  <svg class="sv" viewBox="0 0 680 600">
+    <!-- zones -->
+    <rect class="zone" x="0" y="0" width="196" height="522" rx="10"/>
+    <rect class="zone" x="304" y="0" width="376" height="522" rx="10" style="stroke:rgba(105,255,206,.4)"/>
+    <text class="m" x="16" y="24" style="fill:#bc99ff">SOLANA</text>
+    <text class="m" x="320" y="24" style="fill:#69ffce">LMEOW CHAIN</text>
+
+    <!-- Solana boxes -->
+    <rect class="box" x="14" y="40" width="168" height="92" rx="7"/>
+    <rect x="14" y="40" width="168" height="3" fill="#bc99ff"/>
+    <text class="h" x="28" y="66">Legendary.fun</text>
+    <text class="s" x="28" y="84">One launchpad for Solana</text>
+    <text class="s" x="28" y="97">and LMEOW launches.</text>
+    <text class="m" x="28" y="118" style="fill:#bc99ff">CREATE · TRADE · CLAIM</text>
+
+    <rect class="box" x="14" y="182" width="168" height="92" rx="7"/>
+    <rect x="14" y="182" width="168" height="3" fill="#7fb8ff"/>
+    <circle cx="42" cy="222" r="13" fill="url(#gUsdc)"/><text x="42" y="226" text-anchor="middle" style="font-size:11px;font-weight:700;fill:#0a1730">$</text>
+    <text class="h" x="64" y="218">USDC vault</text>
+    <text class="s" x="64" y="233">USDC locked 1:1</text>
+    <text class="m" x="28" y="260" style="fill:#7fb8ff">ONLY USDC CROSSES</text>
+
+    <rect class="box" x="14" y="324" width="168" height="92" rx="7"/>
+    <rect x="14" y="324" width="168" height="3" fill="#ffb273"/>
+    <text class="h" x="28" y="350">Legendary holders</text>
+    <text class="s" x="28" y="368">Hold the Legendary token on</text>
+    <text class="s" x="28" y="381">Solana. The snapshot source.</text>
+    <text class="m" x="28" y="402" style="fill:#ffb273">MORE THAN 0.05% QUALIFIES</text>
+
+    <rect class="box" x="14" y="436" width="168" height="72" rx="7"/>
+    <rect x="14" y="436" width="168" height="3" fill="#bc99ff"/>
+    <text class="h" x="28" y="462">Legendary wallet</text>
+    <text class="s" x="28" y="480">Signs the bind and each</text>
+    <text class="s" x="28" y="493">reward claim with Ed25519.</text>
+
+    <!-- LMEOW row 1 -->
+    <rect class="box" x="318" y="40" width="108" height="92" rx="7"/><rect x="318" y="40" width="108" height="3" fill="#69ffce"/>
+    <text class="h" x="330" y="66">Token launch</text>
+    <text class="s" x="330" y="84">One transaction.</text>
+    <text class="s" x="330" y="97">95 / 4 / 1 split.</text>
+    <text class="m" x="330" y="118" style="fill:#69ffce">TYPE 11</text>
+    <rect class="box" x="444" y="40" width="108" height="92" rx="7"/><rect x="444" y="40" width="108" height="3" fill="#69ffce"/>
+    <text class="h" x="456" y="66">Bonding</text>
+    <text class="s" x="456" y="84">Trades on the</text>
+    <text class="s" x="456" y="97">launch curve.</text>
+    <text class="m" x="456" y="118" style="fill:#69ffce">LEGENDARY.FUN</text>
+    <rect class="box" x="570" y="40" width="102" height="92" rx="7"/><rect x="570" y="40" width="102" height="3" fill="#bc99ff"/>
+    <text class="h" x="582" y="66">LegendSwap</text>
+    <text class="s" x="582" y="84">Bonded tokens</text>
+    <text class="s" x="582" y="97">open a pool.</text>
+    <text class="m" x="582" y="118" style="fill:#bc99ff">TYPES 8 · 9 · 10</text>
+    <path class="ln sm" d="M426 86H442" marker-end="url(#am)"/>
+    <path class="ln sm" d="M552 86H568" marker-end="url(#am)"/>
+
+    <!-- LMEOW row 2 -->
+    <rect class="box" x="318" y="182" width="162" height="92" rx="7"/><rect x="318" y="182" width="162" height="3" fill="#7fb8ff"/>
+    <circle cx="346" cy="222" r="13" fill="url(#gUsdc)"/><text x="346" y="226" text-anchor="middle" style="font-size:11px;font-weight:700;fill:#0a1730">$</text>
+    <text class="h" x="368" y="218">USDC on LMEOW</text>
+    <text class="s" x="368" y="233">Mintable, 6 decimals</text>
+    <text class="m" x="330" y="260" style="fill:#7fb8ff">TYPES 12 · 13 · 14</text>
+    <rect class="box" x="510" y="182" width="162" height="92" rx="7"/><rect x="510" y="182" width="162" height="3" fill="#bc99ff"/>
+    <text class="h" x="522" y="208">USDC / LMEOW pool</text>
+    <text class="s" x="522" y="226">Gives LMEOW, and every</text>
+    <text class="s" x="522" y="239">token paired with it,</text>
+    <text class="s" x="522" y="252">a dollar price.</text>
+    <path class="ln sb" d="M480 228H508" marker-end="url(#ab)"/>
+    <path class="ln svv" d="M621 132V180" stroke-dasharray="3 4" marker-end="url(#av)"/>
+
+    <!-- LMEOW row 3 -->
+    <rect class="box" x="318" y="324" width="162" height="92" rx="7"/><rect x="318" y="324" width="162" height="3" fill="#ffb273"/>
+    <text class="h" x="330" y="350">Reward vault</text>
+    <text class="s" x="330" y="368">4% of each launch, held</text>
+    <text class="s" x="330" y="381">by the chain itself.</text>
+    <text class="m" x="330" y="402" style="fill:#ffb273">OPENS AT THE SNAPSHOT</text>
+    <rect class="box" x="510" y="324" width="162" height="92" rx="7"/><rect x="510" y="324" width="162" height="3" fill="#ffb273"/>
+    <text class="h" x="522" y="350">Reward claims</text>
+    <text class="s" x="522" y="368">Paid to the LMEOW address</text>
+    <text class="s" x="522" y="381">bound to each holder.</text>
+    <text class="m" x="522" y="402" style="fill:#ffb273">TYPE 17</text>
+    <path class="ln sp" d="M480 370H508" marker-end="url(#ap)"/>
+
+    <!-- LMEOW row 4 -->
+    <rect class="box" x="318" y="436" width="354" height="72" rx="7"/><rect x="318" y="436" width="354" height="3" fill="#bc99ff"/>
+    <text class="h" x="330" y="462">LMEOW wallets</text>
+    <text class="s" x="330" y="480">Web · Chrome extension · Android. One recovery phrase, many accounts,</text>
+    <text class="s" x="330" y="493">one dApp connection through window.lmeow.</text>
+
+    <!-- links -->
+    <path class="ln sm" d="M182 86H316" marker-end="url(#am)"/>
+    <rect x="216" y="66" width="68" height="15" rx="3" fill="#090a16"/><text class="m" x="250" y="76.500" text-anchor="middle" style="fill:#69ffce">LAUNCH</text>
+
+    <path class="ln sb" d="M184 228H316" marker-start="url(#ab)" marker-end="url(#ab)"/>
+    <text class="m" x="250" y="216" text-anchor="middle" style="fill:#7fb8ff">USDC BRIDGE</text>
+    <text class="m" x="250" y="246" text-anchor="middle">MINT · BURN</text>
+
+    <path class="ln sp" d="M182 370H316" marker-end="url(#ap)"/>
+    <text class="m" x="250" y="358" text-anchor="middle" style="fill:#ffb273">HOLDER ORACLE</text>
+    <text class="m" x="250" y="388" text-anchor="middle">TYPE 18</text>
+
+    <path class="ln svv" d="M184 472H316" marker-start="url(#av)" marker-end="url(#av)"/>
+    <text class="m" x="250" y="460" text-anchor="middle" style="fill:#bc99ff">WALLET BIND</text>
+    <text class="m" x="250" y="490" text-anchor="middle">TYPE 19</text>
+
+    <!-- base -->
+    <rect x="0" y="540" width="680" height="56" rx="8" fill="rgba(105,255,206,.07)" stroke="rgba(105,255,206,.45)"/>
+    <text class="hd" x="18" y="566">LMEOW base layer</text>
+    <text class="s" x="18" y="583">Scrypt proof of work · merged mining · 1 minute blocks · ML-DSA-65 and SLH-DSA signatures · LMEOW pays every fee</text>
+  </svg>
+
+  <div class="grid g3 mt2">
+    <div class="callout bl"><p><strong>Value comes in as USDC.</strong> A dollar locked on Solana is a dollar minted on LMEOW, ready for LegendSwap.</p></div>
+    <div class="callout"><p><strong>Tokens live on LMEOW.</strong> They launch, bond and trade on the chain, with LMEOW as gas for every step.</p></div>
+    <div class="callout p"><p><strong>Rewards flow to Legendary holders.</strong> Each launch pays the people who hold the Legendary token on Solana.</p></div>
+  </div>
+  <div class="pf"><span>LMEOW · The Upgrade · Technical overview</span><span class="n">03</span></div>
+</section>
+
+<!-- 4 · THE CHAIN -->
+<section class="page">
+  <div class="ph"><div class="sec"><b>02</b>The chain underneath</div><svg viewBox="0 0 584 108"><use href="#wm"/></svg></div>
+  <h1 class="t">Built on a chain that <em>already runs</em></h1>
+  <p class="lede">LMEOW is its own proof-of-work blockchain. It is mined with Scrypt, like Dogecoin and Litecoin, and every address is protected by two quantum-resistant keys. The upgrade adds tokens and trading on top of that base and keeps every existing balance, address and key as it is.</p>
+
+  <div class="grid g32">
+    <div>
+      <div class="tw">
+        <table class="t">
+          <tr><th>Setting</th><th>Value</th></tr>
+          <tr><td>Block time</td><td>1 minute</td></tr>
+          <tr><td>Proof of work</td><td>Scrypt, N 1024, r 1, p 1. Merge-mined with other Scrypt chains</td></tr>
+          <tr><td>Block reward</td><td>9,999 LMEOW, halving every 2,100,000 blocks</td></tr>
+          <tr><td>Maximum supply</td><td>91,895,015,078.58393146 LMEOW</td></tr>
+          <tr><td>Smallest unit</td><td>1 paw = 0.00000001 LMEOW</td></tr>
+          <tr><td>Fee floor</td><td>1,000 paws for each byte of a transaction</td></tr>
+          <tr><td>Block size limit</td><td>4 MB</td></tr>
+          <tr><td>Everyday signature</td><td>ML-DSA-65, FIPS 204</td></tr>
+          <tr><td>Backup signature</td><td>SLH-DSA-SHAKE-192s, FIPS 205</td></tr>
+          <tr><td>Addresses</td><td>bech32m, starting with <code>lmeow1</code></td></tr>
+        </table>
+      </div>
+      <div class="grid g2 mt">
+        <div class="card tm"><span class="mono c-mint">LMEOW is the gas</span><p>Every launch, transfer, swap, bridge move and claim pays its fee in LMEOW to the miner of the block. A typical transaction costs 0.03 to 0.06 LMEOW. A token launch adds a flat 1 LMEOW.</p></div>
+        <div class="card tv"><span class="mono c-violet">What the upgrade adds</span><p>Fifteen transaction types, numbered 5 to 19. Each feature family has its own activation height in the chain parameters, so every node switches at the same block.</p></div>
+      </div>
+    </div>
+    <div>
+      <img class="shield" src="assets/shield.jpg" alt="">
+      <svg class="sv" viewBox="0 0 260 250">
+        <rect class="box" x="70" y="2" width="120" height="40" rx="7"/>
+        <text class="h" x="130" y="20" text-anchor="middle">24 words</text>
+        <text class="s" x="130" y="34" text-anchor="middle">one recovery phrase</text>
+        <path class="ln sm" d="M100 42V58H62V72" marker-end="url(#am)"/>
+        <path class="ln svv" d="M160 42V58H198V72" marker-end="url(#av)"/>
+        <rect class="box" x="2" y="74" width="120" height="74" rx="7"/><rect x="2" y="74" width="120" height="3" fill="#69ffce"/>
+        <text class="h" x="14" y="98">Everyday key</text>
+        <text class="s" x="14" y="114">ML-DSA-65</text>
+        <text class="s" x="14" y="127">Signs every</text>
+        <text class="s" x="14" y="140">transaction today.</text>
+        <rect class="box" x="138" y="74" width="120" height="74" rx="7"/><rect x="138" y="74" width="120" height="3" fill="#bc99ff"/>
+        <text class="h" x="150" y="98">Backup key</text>
+        <text class="s" x="150" y="114">SLH-DSA-SHAKE-192s</text>
+        <text class="s" x="150" y="127">Hash-based. Held</text>
+        <text class="s" x="150" y="140">in reserve.</text>
+        <path class="ln sd" d="M62 148V164H130V178" marker-end="url(#ad)"/>
+        <path class="ln sd" d="M198 148V164H130"/>
+        <rect x="30" y="180" width="200" height="50" rx="7" fill="rgba(105,255,206,.08)" stroke="rgba(105,255,206,.5)"/>
+        <text class="h" x="130" y="200" text-anchor="middle">One address</text>
+        <text class="m" x="130" y="217" text-anchor="middle" style="fill:#69ffce">LMEOW1 · HASH OF BOTH KEYS</text>
+      </svg>
+      <p class="cap" style="text-align:center">Two quantum-resistant keys stand behind every address</p>
+    </div>
+  </div>
+
+  <div class="grid g3 mt2">
+    <div class="card"><h3>Quantum-resistant from block one</h3><p>Bitcoin, Ethereum and Solana sign with elliptic curves. LMEOW signs with lattice signatures and keeps a hash-based key ready behind each address.</p></div>
+    <div class="card"><h3>Mined like Dogecoin</h3><p>The same Scrypt machines and pool software mine LMEOW, alone or merged with another Scrypt chain. Tokens and swaps are secured by that same work.</p></div>
+    <div class="card"><h3>Rules, not contracts</h3><p>Tokens, pools and rewards are transaction types that every node checks. There is no contract to deploy and no contract to exploit.</p></div>
+  </div>
+  <div class="pf"><span>LMEOW · The Upgrade · Technical overview</span><span class="n">04</span></div>
+</section>
+
+<!-- 5 · TRANSACTION MAP -->
+<section class="page">
+  <div class="ph"><div class="sec"><b>03</b>Transaction map</div><svg viewBox="0 0 584 108"><use href="#wm"/></svg></div>
+  <h1 class="t">Twenty transaction types, <em>six families</em></h1>
+  <p class="lede">Types 0 to 4 move LMEOW. The upgrade adds types 5 to 19. Each one is a fixed, typed record, which keeps wallets simple and lets an explorer show exactly what a transaction does.</p>
+
+  <div class="strip">
+    <span class="k-coin">0</span><span class="k-coin">1</span><span class="k-coin">2</span><span class="k-coin">3</span><span class="k-coin">4</span>
+    <span class="k-tok">5</span><span class="k-tok">6</span><span class="k-tok">7</span>
+    <span class="k-dex">8</span><span class="k-dex">9</span><span class="k-dex">10</span>
+    <span class="k-tok">11</span>
+    <span class="k-brg">12</span><span class="k-brg">13</span><span class="k-brg">14</span>
+    <span class="k-ms">15</span><span class="k-ms">16</span>
+    <span class="k-rw">17</span><span class="k-rw">18</span><span class="k-rw">19</span>
+  </div>
+  <div class="legend">
+    <span><i class="k-coin"></i>Coin</span><span><i class="k-tok"></i>Tokens</span><span><i class="k-dex"></i>LegendSwap</span><span><i class="k-brg"></i>Bridge assets</span><span><i class="k-ms"></i>Multi-send</span><span><i class="k-rw"></i>Rewards</span>
+  </div>
+
+  <div class="tw mt2">
+    <table class="t tight">
+      <tr><th style="width:38px">Type</th><th style="width:150px">Name</th><th style="width:92px">Family</th><th>What it does</th></tr>
+      <tr><td>0</td><td>First transfer</td><td><span class="tag" style="color:#a9a8c6">Coin</span></td><td>The first send from an address. It shows the everyday key, and the chain stores it.</td></tr>
+      <tr><td>1</td><td>Reserve release</td><td><span class="tag" style="color:#a9a8c6">Coin</span></td><td>Moves LMEOW out of the reserve. Only the reserve address can send it.</td></tr>
+      <tr><td>2</td><td>Repeat transfer</td><td><span class="tag" style="color:#a9a8c6">Coin</span></td><td>Every later send. The key is already stored, so the transfer is smaller.</td></tr>
+      <tr><td>3 · 4</td><td>Backup transfer, release</td><td><span class="tag" style="color:#a9a8c6">Coin</span></td><td>The same moves signed with the backup key, for the backup era.</td></tr>
+      <tr><td>5</td><td>Token launch</td><td><span class="tag c-mint">Tokens</span></td><td>Creates a token with a ticker, a name, decimals and a supply.</td></tr>
+      <tr><td>6 · 7</td><td>Token transfer</td><td><span class="tag c-mint">Tokens</span></td><td>Sends a token. Type 6 shows the key. Type 7 uses the stored key.</td></tr>
+      <tr><td>11</td><td>Launch with metadata</td><td><span class="tag c-mint">Tokens</span></td><td>A launch that also stores the image, banner and website on the chain.</td></tr>
+      <tr><td>8</td><td>Add liquidity</td><td><span class="tag c-violet">LegendSwap</span></td><td>Opens a LMEOW/token pool or adds to it, and mints LP shares.</td></tr>
+      <tr><td>9</td><td>Swap</td><td><span class="tag c-violet">LegendSwap</span></td><td>Trades LMEOW for a token or a token for LMEOW, with a minimum-out guard.</td></tr>
+      <tr><td>10</td><td>Remove liquidity</td><td><span class="tag c-violet">LegendSwap</span></td><td>Burns LP shares and returns LMEOW and tokens.</td></tr>
+      <tr><td>12</td><td>Mintable launch</td><td><span class="tag c-blue">Bridge</span></td><td>Creates a token with a mint authority. Supply can start at zero.</td></tr>
+      <tr><td>13</td><td>Mint</td><td><span class="tag c-blue">Bridge</span></td><td>The mint authority creates units for a recipient, under a one-time 64-byte mint id.</td></tr>
+      <tr><td>14</td><td>Burn</td><td><span class="tag c-blue">Bridge</span></td><td>A holder destroys units they own, under a one-time 64-byte burn id.</td></tr>
+      <tr><td>15</td><td>LMEOW multi-send</td><td><span class="tag c-amber">Multi-send</span></td><td>Pays LMEOW to 2 to 64 addresses in one transaction.</td></tr>
+      <tr><td>16</td><td>Token multi-send</td><td><span class="tag c-amber">Multi-send</span></td><td>Pays a token to 2 to 64 addresses in one transaction.</td></tr>
+      <tr><td>17</td><td>Reward claim</td><td><span class="tag c-peach">Rewards</span></td><td>Pays a holder's share of a launch vault to their bound LMEOW address.</td></tr>
+      <tr><td>18</td><td>Holder snapshot</td><td><span class="tag c-peach">Rewards</span></td><td>The oracle publishes the qualifying Legendary holders for a graduated token.</td></tr>
+      <tr><td>19</td><td>Wallet bind</td><td><span class="tag c-peach">Rewards</span></td><td>Binds a Legendary wallet on Solana to a LMEOW address, signed by both.</td></tr>
+    </table>
+  </div>
+
+  <div class="grid g3 mt2">
+    <div class="card"><span class="mono c-mint">Replay protection</span><p>Every signature covers the network's name and the id of its first block. Each address keeps a counter, so a transaction applies exactly once.</p></div>
+    <div class="card"><span class="mono c-mint">Predictable fees</span><p>The fee floor is set by size: 1,000 paws per byte. A wallet can quote the fee before the user signs.</p></div>
+    <div class="card"><span class="mono c-mint">Readable by design</span><p>Each type has named fields. The explorer shows amounts in the right unit for LMEOW, tokens and LP shares.</p></div>
+  </div>
+  <div class="pf"><span>LMEOW · The Upgrade · Technical overview</span><span class="n">05</span></div>
+</section>
+
+<!-- 6 · TOKEN TYPES -->
+<section class="page">
+  <div class="ph"><div class="sec"><b>03</b>Token types and features</div><svg viewBox="0 0 584 108"><use href="#wm"/></svg></div>
+  <h1 class="t">Four kinds of value, <em>one ledger</em></h1>
+  <p class="lede">An address on LMEOW holds LMEOW, any number of tokens and its LP shares. Each kind has its own rules for supply, and the chain enforces them.</p>
+
+  <div class="grid g4">
+    <div class="card tm"><span class="mono c-mint">Native coin</span><h3>LMEOW</h3><p>Mined by proof of work. 8 decimals. Pays every fee and sits on one side of every pool.</p></div>
+    <div class="card tv"><span class="mono c-violet">Fixed supply</span><h3>Launch token</h3><p>Created on Legendary.fun. The whole supply is minted once and split 95 / 4 / 1. It can never be minted again.</p></div>
+    <div class="card tb"><span class="mono c-blue">Mint and burn</span><h3>Mintable token</h3><p>Has a mint authority. Supply rises with each mint and falls with each burn. This is how USDC lives on LMEOW.</p></div>
+    <div class="card tp"><span class="mono c-peach">Pool share</span><h3>LP share</h3><p>Minted when liquidity is added and burned when it is removed. It stands for a share of one LegendSwap pool.</p></div>
+  </div>
+
+  <div class="grid g23 mt2">
+    <div>
+      <div class="tcard">
+        <div class="ban"></div>
+        <div class="hd"><div class="av"></div><div class="nm"><b>NINE</b><span>Nine Lives</span></div></div>
+        <dl>
+          <dt>CA</dt><dd class="mn">fc2544d02dd108d54000efbf…650ada608</dd>
+          <dt>Supply</dt><dd>1,000,000,000 NINE</dd>
+          <dt>Decimals</dt><dd>6</dd>
+          <dt>Website</dt><dd>https://lmeow.org</dd>
+          <dt>Image</dt><dd class="mn">ipfs://bafkreiagf5ppm…</dd>
+          <dt>Banner</dt><dd class="mn">ipfs://bafkreie42cy3f…</dd>
+          <dt>Settings</dt><dd>Fixed at launch</dd>
+        </dl>
+      </div>
+      <p class="cap">A token page, as the explorer shows it. Sample values.</p>
+    </div>
+    <div>
+      <h2>A token's identity</h2>
+      <ul class="b">
+        <li><strong>Contract address.</strong> A 64-character id made from the issuer, the issuer's counter and the ticker. Wallets, the explorer and LegendSwap all use it.</li>
+        <li><strong>Unique ticker.</strong> 2 to 8 characters, A to Z and 0 to 9. The chain accepts each ticker once.</li>
+        <li><strong>On-chain metadata.</strong> Up to 256 bytes that name the image, the banner and the website. The files are pinned on IPFS.</li>
+        <li><strong>Clean artwork.</strong> The launchpad crops the image to 512 × 512 and the banner to 1500 × 500 before it stores them.</li>
+        <li><strong>Permanent settings.</strong> Ticker, name, decimals, image, banner and website are fixed the moment the launch lands. The chain has no transaction that edits them.</li>
+        <li><strong>Holder index.</strong> Every node serves the list of holders and balances for LMEOW and for each token.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="tw mt2">
+    <table class="t">
+      <tr><th>Property</th><th>LMEOW</th><th>Launch token</th><th>Mintable token</th><th>LP share</th></tr>
+      <tr><td>Supply</td><td>Mined, capped at 91.9 billion</td><td>Fixed at launch</td><td>Follows mints and burns</td><td>Follows pool deposits</td></tr>
+      <tr><td>Decimals</td><td>8</td><td>6 on Legendary.fun, 0 to 8 on the chain</td><td>0 to 8. USDC uses 6</td><td>Pool units</td></tr>
+      <tr><td>Created by</td><td>Miners</td><td>Type 5 or 11 launch</td><td>Type 12 launch</td><td>Type 8 add liquidity</td></tr>
+      <tr><td>Launch split</td><td>—</td><td>95% launch, 4% rewards, 1% treasury</td><td>Whole supply to the issuer</td><td>—</td></tr>
+      <tr><td>Moves with</td><td>Types 0, 2, 15</td><td>Types 6, 7, 16</td><td>Types 6, 7, 13, 14, 16</td><td>Types 8, 10</td></tr>
+      <tr><td>Trades on LegendSwap</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td><td>Redeems for both sides</td></tr>
+    </table>
+  </div>
+  <div class="pf"><span>LMEOW · The Upgrade · Technical overview</span><span class="n">06</span></div>
+</section>
+
+<!-- 7 · LEGENDARY.FUN -->
+<section class="page">
+  <div class="ph"><div class="sec"><b>04</b>Legendary.fun launchpad</div><svg viewBox="0 0 584 108"><use href="#wm"/></svg></div>
+  <h1 class="t">Legendary.fun: <em>one launchpad, two chains</em></h1>
+  <p class="lede">Legendary.fun launches tokens on Solana and on the LMEOW chain. A creator picks the chain, fills in one form and signs once. On LMEOW, the launch is a native token that bonds on Legendary.fun and graduates to LegendSwap.</p>
+
+  <svg class="sv" viewBox="0 0 680 226">
+    <rect class="zone" x="0" y="20" width="176" height="186" rx="10"/>
+    <text class="hd" x="16" y="48">Legendary.fun</text>
+    <text class="m" x="16" y="66">CHOOSE A CHAIN</text>
+    <rect x="16" y="76" width="144" height="28" rx="14" fill="#0b0b1c" stroke="rgba(184,179,242,.38)"/>
+    <rect x="18" y="78" width="70" height="24" rx="12" fill="#bc99ff"/>
+    <text x="53" y="94" text-anchor="middle" style="font-size:10px;font-weight:700;fill:#090a16">Solana</text>
+    <rect x="88" y="78" width="70" height="24" rx="12" fill="#69ffce"/>
+    <text x="123" y="94" text-anchor="middle" style="font-size:10px;font-weight:700;fill:#090a16">LMEOW</text>
+    <rect x="16" y="116" width="144" height="14" rx="4" fill="#16152f"/><text class="m" x="22" y="126">NAME · TICKER</text>
+    <rect x="16" y="136" width="144" height="14" rx="4" fill="#16152f"/><text class="m" x="22" y="146">SUPPLY</text>
+    <rect x="16" y="156" width="144" height="14" rx="4" fill="#16152f"/><text class="m" x="22" y="166">IMAGE · BANNER · SITE</text>
+    <rect x="16" y="178" width="144" height="18" rx="5" fill="#69ffce"/><text x="88" y="190.500" text-anchor="middle" style="font-size:9.500px;font-weight:700;fill:#090a16">Launch</text>
+
+    <path class="ln svv" d="M176 90C200 90 200 58 226 58" marker-end="url(#av)"/>
+    <path class="ln sm" d="M176 150C200 150 200 170 226 170" marker-end="url(#am)"/>
+
+    <text class="m" x="230" y="14" style="fill:#bc99ff">SOLANA LAUNCH</text>
+    <rect class="box" x="230" y="22" width="132" height="72" rx="7"/><rect x="230" y="22" width="132" height="3" fill="#bc99ff"/>
+    <text class="h" x="242" y="46">Token on Solana</text>
+    <text class="s" x="242" y="62">The launch flow creators</text>
+    <text class="s" x="242" y="75">use on Legendary.fun today.</text>
+    <rect class="box" x="389" y="22" width="132" height="72" rx="7"/><rect x="389" y="22" width="132" height="3" fill="#bc99ff"/>
+    <text class="h" x="401" y="46">Trade on Solana</text>
+    <text class="s" x="401" y="62">Bonding and trading on</text>
+    <text class="s" x="401" y="75">Legendary.fun.</text>
+    <rect class="box" x="548" y="22" width="132" height="72" rx="7"/><rect x="548" y="22" width="132" height="3" fill="#ffb273"/>
+    <text class="h" x="560" y="46">Hold LMEOW</text>
+    <text class="s" x="560" y="62">Legendary holders earn</text>
+    <text class="s" x="560" y="75">from LMEOW-chain launches.</text>
+    <path class="ln svv" d="M362 58H387" marker-end="url(#av)"/>
+    <path class="ln svv" d="M521 58H546" marker-end="url(#av)"/>
+
+    <text class="m" x="230" y="126" style="fill:#69ffce">LMEOW LAUNCH</text>
+    <rect class="box" x="230" y="134" width="132" height="72" rx="7"/><rect x="230" y="134" width="132" height="3" fill="#69ffce"/>
+    <text class="h" x="242" y="158">Native LMEOW token</text>
+    <text class="s" x="242" y="174">One launch transaction.</text>
+    <text class="s" x="242" y="187">Supply split 95 / 4 / 1.</text>
+    <rect class="box" x="389" y="134" width="132" height="72" rx="7"/><rect x="389" y="134" width="132" height="3" fill="#69ffce"/>
+    <text class="h" x="401" y="158">Bonding</text>
+    <text class="s" x="401" y="174">Buyers trade the curve</text>
+    <text class="s" x="401" y="187">with LMEOW.</text>
+    <rect class="box" x="548" y="134" width="132" height="72" rx="7"/><rect x="548" y="134" width="132" height="3" fill="#bc99ff"/>
+    <text class="h" x="560" y="158">LegendSwap</text>
+    <text class="s" x="560" y="174">Once bonded, the token</text>
+    <text class="s" x="560" y="187">trades in its own pool.</text>
+    <path class="ln sm" d="M362 170H387" marker-end="url(#am)"/>
+    <path class="ln sm" d="M521 170H546" marker-end="url(#am)"/>
+    <path class="ln sp" d="M614 94V132" stroke-dasharray="3 4" marker-end="url(#ap)"/>
+    <text class="m" x="606" y="116" text-anchor="end" style="fill:#ffb273">4% REWARDS</text>
+  </svg>
+
+  <div class="grid g2 mt2">
+    <div class="card">
+      <h2>The launch split</h2>
+      <div class="waffle" id="waffle"></div>
+      <div class="legend" style="margin-top:10px">
+        <span><i style="background:#69ffce"></i>95% launch supply</span>
+        <span><i style="background:#ffb273"></i>4% holder rewards</span>
+        <span><i style="background:#bc99ff"></i>1% treasury</span>
+      </div>
+      <p class="mt">The chain applies the split in the launch transaction itself. <strong>95%</strong> is minted to the issuer for the bonding curve and the LegendSwap pool. <strong>4%</strong> goes to a vault for Legendary holders. <strong>1%</strong> goes to the ecosystem treasury.</p>
+    </div>
+    <div class="card">
+      <h2>What a creator sets</h2>
+      <table class="t tight">
+        <tr><td>Name</td><td>1 to 32 bytes</td></tr>
+        <tr><td>Ticker</td><td>2 to 8 characters, unique on the chain</td></tr>
+        <tr><td>Supply</td><td>One-tap presets, shown with commas</td></tr>
+        <tr><td>Decimals</td><td>6</td></tr>
+        <tr><td>Image</td><td>Cropped to 512 × 512, stored on IPFS</td></tr>
+        <tr><td>Banner</td><td>Cropped to 1500 × 500, stored on IPFS</td></tr>
+        <tr><td>Website</td><td>Stored on the chain with the token</td></tr>
+      </table>
+      <div class="callout mt"><p><strong>Launch cost:</strong> 1 LMEOW plus the byte fee. The token has its contract address the moment the block lands, about a minute later.</p></div>
+    </div>
+  </div>
+
+  <div class="grid g3 mt2">
+    <div class="card"><span class="mono c-mint">Same screen, both chains</span><p>Launch, trade, liquidity, swap, wallet and explorer are tabs of one site.</p></div>
+    <div class="card"><span class="mono c-mint">Fair by construction</span><p>The supply, the split and the settings are fixed in the launch transaction, in public.</p></div>
+    <div class="card"><span class="mono c-mint">Room for everyone</span><p>The chain accepts up to 20 launches in every block, about 28,800 a day.</p></div>
+  </div>
+  <div class="pf"><span>LMEOW · The Upgrade · Technical overview</span><span class="n">07</span></div>
+</section>
+
+<!-- 8 · LAUNCH LIFECYCLE -->
+<section class="page">
+  <div class="ph"><div class="sec"><b>04</b>Launch lifecycle</div><svg viewBox="0 0 584 108"><use href="#wm"/></svg></div>
+  <h1 class="t">From launch to <em>LegendSwap</em></h1>
+  <p class="lede">A LMEOW launch moves through six stages. Each one is a transaction that anyone can look up in the explorer.</p>
+
+  <svg class="sv" viewBox="0 0 680 118">
+    <text class="m" x="0" y="12">BONDING PROGRESS</text>
+    <rect x="0" y="22" width="680" height="22" rx="11" fill="#0b0b1c" stroke="rgba(184,179,242,.38)"/>
+    <rect x="2" y="24" width="452" height="18" rx="9" fill="url(#gMint)"/>
+    <rect x="454" y="24" width="224" height="18" rx="9" fill="url(#gViolet)"/>
+    <circle cx="454" cy="33" r="15" fill="#090a16" stroke="#69ffce" stroke-width="2"/>
+    <path class="ln sm" d="M447 33l5 5 9-10" style="stroke-width:2.200"/>
+    <text x="226" y="37" text-anchor="middle" style="font-size:10px;font-weight:700;fill:#090a16">Bonding curve on Legendary.fun</text>
+    <text x="572" y="37" text-anchor="middle" style="font-size:10px;font-weight:700;fill:#090a16">LegendSwap pool</text>
+    <path class="ln sd" d="M2 52V64M454 52V64M678 52V64"/>
+    <text class="h" x="2" y="80">Launch</text><text class="s" x="2" y="94">Token minted, split applied,</text><text class="s" x="2" y="107">curve opens.</text>
+    <text class="h" x="454" y="80" text-anchor="middle">Bonded</text><text class="s" x="454" y="94" text-anchor="middle">The curve is complete.</text><text class="s" x="454" y="107" text-anchor="middle">The token graduates.</text>
+    <text class="h" x="678" y="80" text-anchor="end">Open market</text><text class="s" x="678" y="94" text-anchor="end">Swaps, liquidity and</text><text class="s" x="678" y="107" text-anchor="end">holder rewards.</text>
+  </svg>
+
+  <div class="flow mt2">
+    <div class="st"><div class="num">1</div><h3>Create</h3><p>The creator fills in the form and signs one launch transaction. The chain mints the supply, applies the 95 / 4 / 1 split and stores the image, banner and website.</p></div>
+    <div class="ar"><svg viewBox="0 0 14 14"><path d="M2 7h10M8 3l4 4-4 4"/></svg></div>
+    <div class="st"><div class="num">2</div><h3>Bond</h3><p>The token trades on the Legendary.fun bonding curve. Buyers pay LMEOW, and the price climbs along the curve as the supply sells.</p></div>
+    <div class="ar"><svg viewBox="0 0 14 14"><path d="M2 7h10M8 3l4 4-4 4"/></svg></div>
+    <div class="st"><div class="num">3</div><h3>Graduate</h3><p>When the curve is bonded, the launch graduates. The LMEOW it raised and the remaining tokens move to LegendSwap together.</p></div>
+  </div>
+  <div class="flow mt">
+    <div class="st"><div class="num">4</div><h3>Open the pool</h3><p>An add-liquidity transaction opens the LMEOW/token pool on LegendSwap. The chain records the block as the token's graduation height.</p></div>
+    <div class="ar"><svg viewBox="0 0 14 14"><path d="M2 7h10M8 3l4 4-4 4"/></svg></div>
+    <div class="st"><div class="num">5</div><h3>Snapshot</h3><p>The holder oracle reads Legendary token balances on Solana and publishes the qualifying holders for this token. The vault opens.</p></div>
+    <div class="ar"><svg viewBox="0 0 14 14"><path d="M2 7h10M8 3l4 4-4 4"/></svg></div>
+    <div class="st"><div class="num">6</div><h3>Reward</h3><p>Each qualifying holder claims a share of the 4% vault. The tokens land on the LMEOW address bound to their Legendary wallet.</p></div>
+  </div>
+
+  <h2 class="mt2">What the chain records</h2>
+  <div class="tw">
+    <table class="t">
+      <tr><th>Stage</th><th>Transaction</th><th>On-chain record</th></tr>
+      <tr><td>Create</td><td>Type 11, launch with metadata</td><td>Token id, ticker, name, supply, decimals, metadata, creation height, reward vault</td></tr>
+      <tr><td>Bond</td><td>Buys and sells on the curve</td><td>Token balances and the holder index, updated every block</td></tr>
+      <tr><td>Open the pool</td><td>Type 8, add liquidity</td><td>Pool reserves, LP supply and the graduation height</td></tr>
+      <tr><td>Snapshot</td><td>Type 18, holder snapshot</td><td>Solana slot, Legendary token supply, each qualifying holder and their share</td></tr>
+      <tr><td>Reward</td><td>Type 17, reward claim</td><td>The claim, the bound LMEOW address that received it, and the vault balance</td></tr>
+    </table>
+  </div>
+
+  <div class="grid g2 mt2">
+    <div class="callout"><p><strong>Launch settings are permanent.</strong> After a launch lands, its ticker, name, decimals, supply, image, banner and website stay exactly as the creator signed them.</p></div>
+    <div class="callout v"><p><strong>Graduation is a fact on the chain.</strong> Any wallet or site can read a token's graduation height, pool and reward status from a node.</p></div>
+  </div>
+  <div class="pf"><span>LMEOW · The Upgrade · Technical overview</span><span class="n">08</span></div>
+</section>
+
+<!-- 9 · LEGENDSWAP -->
+<section class="page">
+  <div class="ph"><div class="sec"><b>05</b>LegendSwap</div><svg viewBox="0 0 584 108"><use href="#wm"/></svg></div>
+  <h1 class="t">LegendSwap: <em>the exchange inside the chain</em></h1>
+  <p class="lede">LegendSwap is a Uniswap-style automated market maker written into LMEOW's consensus rules. Pools, swaps and liquidity are transaction types, so every node checks every trade.</p>
+
+  <div class="grid g2">
+    <div class="card">
+      <svg class="sv" viewBox="0 0 320 262">
+        <path class="ln sd" d="M40 12V230H312" marker-start="url(#ad)" marker-end="url(#ad)"/>
+        <text class="m" x="312" y="248" text-anchor="end">LMEOW IN THE POOL</text>
+        <text class="m" x="30" y="20" text-anchor="end" transform="rotate(-90 30 20)">TOKENS IN THE POOL</text>
+        <path d="M40 30L44.600 55L49.100 74.400L53.700 90L62.800 113.300L71.900 130L81.100 142.500L90.200 152.200L99.300 160L117.500 171.700L135.800 180L154 186.300L172.300 191.100L190.500 195L217.900 199.600L245.300 203.100L272.600 205.900L300 208.100V230H40Z" fill="rgba(188,153,255,.08)"/>
+        <path class="ln svv" style="stroke-width:2.400" d="M40 30L44.600 55L49.100 74.400L53.700 90L62.800 113.300L71.900 130L81.100 142.500L90.200 152.200L99.300 160L117.500 171.700L135.800 180L154 186.300L172.300 191.100L190.500 195L217.900 199.600L245.300 203.100L272.600 205.900L300 208.100"/>
+        <path class="ln sd" d="M99.300 160V230M154 186.300V230M40 160H99.300M40 186.300H154" stroke-dasharray="2 4" style="stroke-width:1"/>
+        <path class="ln sm" d="M103 222H150" marker-end="url(#am)"/>
+        <path class="ln sp" d="M48 163V183" marker-end="url(#ap)"/>
+        <circle cx="99.300" cy="160" r="5" fill="#090a16" stroke="#69ffce" stroke-width="2"/>
+        <circle cx="154" cy="186.300" r="5" fill="#69ffce"/>
+        <text class="s" x="106" y="152" style="fill:#f9f7ff">before</text>
+        <text class="s" x="160" y="180" style="fill:#f9f7ff">after</text>
+        <text class="m" x="127" y="216" text-anchor="middle" style="fill:#69ffce">LMEOW IN</text>
+        <text class="m" x="54" y="176" style="fill:#ffb273">TOKENS OUT</text>
+        <text class="hd" x="196" y="74" style="fill:#bc99ff">x · y = k</text>
+        <text class="s" x="196" y="91">Each swap moves the pool</text>
+        <text class="s" x="196" y="104">along this curve.</text>
+      </svg>
+    </div>
+    <div>
+      <h2>The swap formula</h2>
+      <div class="formula">out = <i>in × 997 × reserveOut</i><br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;÷ (<i>reserveIn × 1000 + in × 997</i>)</div>
+      <p>The pool keeps 0.3% of every trade. That fee stays in the reserves, so it belongs to the liquidity providers.</p>
+      <div class="card tm mt">
+        <span class="mono c-mint">Worked example</span>
+        <table class="t tight">
+          <tr><td>Pool before</td><td>1,000,000 LMEOW · 50,000,000 NINE</td></tr>
+          <tr><td>Swap in</td><td>10,000 LMEOW</td></tr>
+          <tr><td>Swap out</td><td><strong>493,579.017198 NINE</strong></td></tr>
+          <tr><td>Pool after</td><td>1,010,000 LMEOW · 49,506,420.98 NINE</td></tr>
+          <tr><td>Fee kept for LPs</td><td>30 LMEOW</td></tr>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <h2 class="mt2">What traders get</h2>
+  <div class="grid g3">
+    <div class="card tv"><h3>A pool for every token</h3><p>LMEOW pairs with USDC, and every token pairs with LMEOW. LMEOW is the route between any two tokens, and its USDC pool gives each of them a dollar price.</p></div>
+    <div class="card tv"><h3>Minimum-out protection</h3><p>Every swap names the least it will accept. If the pool moves past that before the block lands, the swap is refused and the funds stay put.</p></div>
+    <div class="card tv"><h3>One-tap sizing</h3><p>25%, 50% and MAX buttons fill the amount from the wallet balance. MAX leaves enough LMEOW to pay the fee.</p></div>
+    <div class="card tv"><h3>Live quote and fee preview</h3><p>The swap screen shows the expected amount out and the network fee before the wallet is asked to sign.</p></div>
+    <div class="card tv"><h3>Wallet confirmation</h3><p>The wallet shows the exact swap in its own window. Nothing is signed until the user approves it there.</p></div>
+    <div class="card tv"><h3>Settled in about a minute</h3><p>A swap lands in the next block. The explorer shows both sides of the trade in their own units.</p></div>
+  </div>
+
+  <div class="callout v mt2"><p><strong>Consensus-grade math.</strong> Reserves, LP supply and amounts are whole numbers checked for overflow. A swap that would pay nothing or empty a pool is refused by every node.</p></div>
+  <div class="pf"><span>LMEOW · The Upgrade · Technical overview</span><span class="n">09</span></div>
+</section>
+
+<!-- 10 · LIQUIDITY -->
+<section class="page">
+  <div class="ph"><div class="sec"><b>05</b>Liquidity</div><svg viewBox="0 0 584 108"><use href="#wm"/></svg></div>
+  <h1 class="t">Liquidity: <em>add it, earn, remove it</em></h1>
+  <p class="lede">Anyone can supply liquidity to a LegendSwap pool and earn a share of its trading fees. Adding and removing are single transactions, and both carry guards that protect the provider's price.</p>
+
+  <svg class="sv" viewBox="0 0 680 236">
+    <!-- add -->
+    <text class="m" x="0" y="12" style="fill:#69ffce">ADD LIQUIDITY · TYPE 8</text>
+    <circle cx="36" cy="64" r="22" fill="url(#gMint)"/><text x="36" y="68" text-anchor="middle" style="font-size:9px;font-weight:700;fill:#090a16">LMEOW</text>
+    <circle cx="36" cy="122" r="22" fill="url(#gViolet)"/><text x="36" y="126" text-anchor="middle" style="font-size:9px;font-weight:700;fill:#090a16">TOKEN</text>
+    <path class="ln sm" d="M62 64C120 64 150 84 226 92" marker-end="url(#am)"/>
+    <path class="ln svv" d="M62 122C120 122 150 104 226 100" marker-end="url(#av)"/>
+    <path class="ln sp" d="M226 150C160 168 110 182 62 186" marker-end="url(#ap)"/>
+    <circle cx="36" cy="188" r="22" fill="url(#gPeach)"/><text x="36" y="192" text-anchor="middle" style="font-size:9px;font-weight:700;fill:#090a16">LP</text>
+    <text class="s" x="96" y="56">deposit both sides</text>
+    <text class="s" x="84" y="206">LP shares minted to you</text>
+
+    <!-- pool -->
+    <rect class="zone" x="230" y="26" width="220" height="186" rx="12" style="stroke:rgba(188,153,255,.5)"/>
+    <text class="hd" x="340" y="54" text-anchor="middle">LMEOW / TOKEN pool</text>
+    <rect x="250" y="70" width="90" height="62" rx="6" fill="url(#gMint)"/>
+    <rect x="340" y="70" width="90" height="62" rx="6" fill="url(#gViolet)"/>
+    <text x="295" y="98" text-anchor="middle" style="font-size:9px;font-weight:700;fill:#090a16">LMEOW</text>
+    <text x="295" y="112" text-anchor="middle" style="font-size:9px;fill:#090a16">reserve</text>
+    <text x="385" y="98" text-anchor="middle" style="font-size:9px;font-weight:700;fill:#090a16">TOKEN</text>
+    <text x="385" y="112" text-anchor="middle" style="font-size:9px;fill:#090a16">reserve</text>
+    <rect x="250" y="142" width="180" height="22" rx="5" fill="rgba(255,178,115,.14)" stroke="#ffb273"/>
+    <text class="m" x="340" y="156.500" text-anchor="middle" style="fill:#ffb273">LP SUPPLY = ALL SHARES</text>
+    <text class="s" x="340" y="184" text-anchor="middle">0.3% of every swap stays here,</text>
+    <text class="s" x="340" y="197" text-anchor="middle">so each share grows in value.</text>
+
+    <!-- remove -->
+    <text class="m" x="680" y="12" text-anchor="end" style="fill:#bc99ff">REMOVE LIQUIDITY · TYPE 10</text>
+    <circle cx="644" cy="64" r="22" fill="url(#gPeach)"/><text x="644" y="68" text-anchor="middle" style="font-size:9px;font-weight:700;fill:#090a16">LP</text>
+    <path class="ln sp" d="M618 64C560 64 520 84 454 92" marker-end="url(#ap)"/>
+    <circle cx="644" cy="130" r="22" fill="url(#gMint)"/><text x="644" y="134" text-anchor="middle" style="font-size:9px;font-weight:700;fill:#090a16">LMEOW</text>
+    <circle cx="644" cy="188" r="22" fill="url(#gViolet)"/><text x="644" y="192" text-anchor="middle" style="font-size:9px;font-weight:700;fill:#090a16">TOKEN</text>
+    <path class="ln sm" d="M454 126C520 126 560 130 618 130" marker-end="url(#am)"/>
+    <path class="ln svv" d="M454 150C520 164 560 186 618 188" marker-end="url(#av)"/>
+    <text class="s" x="584" y="56" text-anchor="end">burn LP shares</text>
+    <text class="s" x="680" y="230" text-anchor="end">both sides returned, fees included</text>
+  </svg>
+
+  <div class="grid g2 mt2">
+    <div class="card tm">
+      <h2>Adding liquidity</h2>
+      <ul class="b">
+        <li><strong>The first deposit opens the pool</strong> and sets the price. It mints <code>√(LMEOW × token)</code> LP shares.</li>
+        <li><strong>Later deposits match the pool's ratio.</strong> Shares are minted in proportion: <code>deposit × LP supply ÷ reserve</code>.</li>
+        <li><strong>Extra comes back.</strong> If one side is larger than the ratio needs, the chain takes only the matched amount.</li>
+        <li><strong>Minimum LP guard.</strong> The transaction names the fewest shares it will accept.</li>
+      </ul>
+    </div>
+    <div class="card tv">
+      <h2>Removing liquidity</h2>
+      <ul class="b v">
+        <li><strong>Burn any amount of LP shares</strong> at any time. There is no lock and no exit fee.</li>
+        <li><strong>Both sides come back</strong> in proportion: <code>LP × reserve ÷ LP supply</code> for LMEOW and for the token.</li>
+        <li><strong>Fees are already inside.</strong> The reserves grew with each trade, so the same shares redeem for more.</li>
+        <li><strong>Minimum-out guards.</strong> The transaction names the least LMEOW and the least tokens it will accept.</li>
+      </ul>
+    </div>
+  </div>
+
+  <h2 class="mt2">A provider's round trip</h2>
+  <div class="flow">
+    <div class="st"><div class="num">1</div><h3>Deposit</h3><p>Pool holds 1,000,000 LMEOW and 50,000,000 NINE. You add 10,000 LMEOW and 500,000 NINE.</p></div>
+    <div class="ar"><svg viewBox="0 0 14 14"><path d="M2 7h10M8 3l4 4-4 4"/></svg></div>
+    <div class="st"><div class="num">2</div><h3>Own a share</h3><p>Your LP shares are 1% of the earlier supply. You now own 0.99% of the whole pool.</p></div>
+    <div class="ar"><svg viewBox="0 0 14 14"><path d="M2 7h10M8 3l4 4-4 4"/></svg></div>
+    <div class="st"><div class="num">3</div><h3>Earn</h3><p>Traders swap. Each trade leaves 0.3% in the reserves, and your 0.99% covers those fees too.</p></div>
+    <div class="ar"><svg viewBox="0 0 14 14"><path d="M2 7h10M8 3l4 4-4 4"/></svg></div>
+    <div class="st"><div class="num">4</div><h3>Withdraw</h3><p>Burn your shares and receive 0.99% of both reserves as they stand that day.</p></div>
+  </div>
+
+  <div class="callout mt2"><p><strong>Where graduation fits.</strong> When a launch bonds on Legendary.fun, its first add-liquidity transaction is the one that opens the pool. From that block on, the pool is open to every provider.</p></div>
+  <div class="pf"><span>LMEOW · The Upgrade · Technical overview</span><span class="n">10</span></div>
+</section>
+
+<!-- 11 · USDC BRIDGE: ONE DOOR -->
+<section class="page">
+  <div class="ph"><div class="sec"><b>06</b>The USDC bridge</div><svg viewBox="0 0 584 108"><use href="#wm"/></svg></div>
+  <h1 class="t">The USDC bridge: <em>one door, one stable asset</em></h1>
+  <p class="lede">USDC is the asset that crosses between Solana and LMEOW, in and out, at exactly 1:1. Launch tokens, LMEOW and liquidity stay on the LMEOW chain, where LegendSwap prices them.</p>
+
+  <svg class="sv" viewBox="0 0 680 262">
+    <rect class="zone" x="0" y="8" width="252" height="246" rx="10"/>
+    <rect class="zone" x="428" y="8" width="252" height="246" rx="10" style="stroke:rgba(105,255,206,.4)"/>
+    <text class="m" x="16" y="30" style="fill:#bc99ff">SOLANA</text>
+    <text class="m" x="444" y="30" style="fill:#69ffce">LMEOW CHAIN</text>
+
+    <!-- gate -->
+    <rect x="276" y="30" width="128" height="202" rx="12" fill="rgba(127,184,255,.08)" stroke="#7fb8ff" stroke-width="1.500"/>
+    <text class="hd" x="340" y="58" text-anchor="middle" style="fill:#7fb8ff">USDC bridge</text>
+    <text x="340" y="154" text-anchor="middle" style="font:italic 700 34px Tomorrow,Impact,sans-serif;fill:#f9f7ff">1 : 1</text>
+    <text class="m" x="340" y="178" text-anchor="middle">IN AND OUT</text>
+    <text class="m" x="340" y="191" text-anchor="middle">USDC ONLY</text>
+    <text class="m" x="340" y="215" text-anchor="middle" style="fill:#7fb8ff">ZERO PRICE SLIPPAGE</text>
+
+    <!-- usdc lane -->
+    <circle cx="150" cy="104" r="30" fill="url(#gUsdc)"/>
+    <text x="150" y="101" text-anchor="middle" style="font-size:15px;font-weight:700;fill:#0a1730">$</text>
+    <text x="150" y="115" text-anchor="middle" style="font-size:9px;font-weight:700;fill:#0a1730">USDC</text>
+    <circle cx="530" cy="104" r="30" fill="url(#gUsdc)"/>
+    <text x="530" y="101" text-anchor="middle" style="font-size:15px;font-weight:700;fill:#0a1730">$</text>
+    <text x="530" y="115" text-anchor="middle" style="font-size:9px;font-weight:700;fill:#0a1730">USDC</text>
+    <path class="ln sb" style="stroke-width:2.400" d="M184 104H496" marker-start="url(#ab)" marker-end="url(#ab)"/>
+    <text class="s" x="56" y="70" style="fill:#f9f7ff">Locked in the</text>
+    <text class="s" x="56" y="83" style="fill:#f9f7ff">bridge vault</text>
+    <text class="s" x="572" y="70" style="fill:#f9f7ff">Minted as a</text>
+    <text class="s" x="572" y="83" style="fill:#f9f7ff">LMEOW token</text>
+    <path class="ln sm" d="M562 116C590 130 600 142 612 160" marker-end="url(#am)"/>
+
+    <!-- stays -->
+    <text class="m" x="16" y="182">STAYS ON SOLANA</text>
+    <rect x="16" y="192" width="62" height="24" rx="12" fill="#16152f" stroke="rgba(184,179,242,.3)"/><text class="s" x="47" y="208" text-anchor="middle">SOL</text>
+    <rect x="84" y="192" width="98" height="24" rx="12" fill="#16152f" stroke="rgba(184,179,242,.3)"/><text class="s" x="133" y="208" text-anchor="middle">Solana tokens</text>
+    <text class="s" x="16" y="238">Volatile assets keep to their own chain.</text>
+
+    <text class="m" x="444" y="182">STAYS ON LMEOW</text>
+    <rect x="444" y="192" width="58" height="24" rx="12" fill="#16152f" stroke="rgba(184,179,242,.3)"/><text class="s" x="473" y="208" text-anchor="middle">LMEOW</text>
+    <rect x="508" y="192" width="90" height="24" rx="12" fill="#16152f" stroke="rgba(184,179,242,.3)"/><text class="s" x="553" y="208" text-anchor="middle">Launch tokens</text>
+    <rect x="604" y="160" width="68" height="56" rx="8" fill="rgba(188,153,255,.12)" stroke="#bc99ff"/>
+    <text class="s" x="638" y="184" text-anchor="middle" style="fill:#f9f7ff;font-weight:600">Legend</text>
+    <text class="s" x="638" y="197" text-anchor="middle" style="fill:#f9f7ff;font-weight:600">Swap</text>
+    <text class="s" x="444" y="238">Liquidity stays in LegendSwap pools.</text>
+  </svg>
+
+  <h2 class="mt2">Why USDC only</h2>
+  <div class="grid g2">
+    <div class="card tb"><h3>A dollar in is a dollar out</h3><p>A volatile token can change price while it crosses a bridge. USDC holds its value, so the amount that leaves one chain is the amount that arrives on the other. The bridge itself adds no price slippage.</p></div>
+    <div class="card tb"><h3>Liquidity stays where it trades</h3><p>Launch tokens and their LMEOW liquidity live in LegendSwap pools. They have one home, so their depth stays in one place and their price is set in one market.</p></div>
+    <div class="card tb"><h3>Controlled, measurable flow</h3><p>All value entering or leaving the ecosystem passes through one asset. The amount of USDC on LMEOW is the exact measure of capital that has come in.</p></div>
+    <div class="card tb"><h3>Dollar prices for everything</h3><p>The USDC/LMEOW pool quotes LMEOW in dollars. Every launch token pairs with LMEOW, so every token has a clear dollar price.</p></div>
+  </div>
+
+  <div class="grid g3 mt2">
+    <div class="stat card"><div class="n c-blue">1 : 1</div><div class="l">USDC locked on Solana to USDC on LMEOW</div></div>
+    <div class="stat card"><div class="n c-blue">6</div><div class="l">Decimals, the same on both chains</div></div>
+    <div class="stat card"><div class="n c-blue">1</div><div class="l">Asset to account for and verify</div></div>
+  </div>
+
+  <div class="callout bl mt2"><p><strong>The path for a new buyer.</strong> Bridge USDC from Solana, swap it for LMEOW on LegendSwap, then buy any launch on Legendary.fun. To take profit, swap back to USDC and bridge out.</p></div>
+  <div class="pf"><span>LMEOW · The Upgrade · Technical overview</span><span class="n">11</span></div>
+</section>
+
+<!-- 12 · USDC BRIDGE: FLOWS -->
+<section class="page">
+  <div class="ph"><div class="sec"><b>06</b>The USDC bridge</div><svg viewBox="0 0 584 108"><use href="#wm"/></svg></div>
+  <h1 class="t">How USDC moves <em>in and out</em></h1>
+  <p class="lede">USDC on LMEOW is a mintable token. The bridge authority mints it when USDC is locked on Solana and releases USDC on Solana when it is burned on LMEOW. Two one-time ids make every move count exactly once.</p>
+
+  <div class="lane">
+    <div class="mono c-blue"><b>Bridge in</b>Solana → LMEOW</div>
+    <div class="flow bl">
+      <div class="st"><div class="num">1</div><h3>Deposit</h3><p>Send USDC to the bridge vault on Solana and name the LMEOW address that will receive it.</p></div>
+      <div class="ar"><svg viewBox="0 0 14 14"><path d="M2 7h10M8 3l4 4-4 4"/></svg></div>
+      <div class="st"><div class="num">2</div><h3>Confirm</h3><p>The bridge waits for Solana to finalize the deposit. The USDC is now locked in the vault.</p></div>
+      <div class="ar"><svg viewBox="0 0 14 14"><path d="M2 7h10M8 3l4 4-4 4"/></svg></div>
+      <div class="st"><div class="num">3</div><h3>Mint</h3><p>The bridge authority sends a type 13 mint for the same amount. The mint id is the deposit's 64-byte Solana signature.</p></div>
+      <div class="ar"><svg viewBox="0 0 14 14"><path d="M2 7h10M8 3l4 4-4 4"/></svg></div>
+      <div class="st"><div class="num">4</div><h3>Receive</h3><p>USDC appears in the LMEOW wallet with the next block, ready to swap on LegendSwap.</p></div>
+    </div>
+  </div>
+
+  <div class="lane mt">
+    <div class="mono c-peach"><b>Bridge out</b>LMEOW → Solana</div>
+    <div class="flow p">
+      <div class="st"><div class="num">1</div><h3>Burn</h3><p>Send a type 14 burn from the LMEOW wallet. The 64-byte burn id names the Solana wallet to pay.</p></div>
+      <div class="ar"><svg viewBox="0 0 14 14"><path d="M2 7h10M8 3l4 4-4 4"/></svg></div>
+      <div class="st"><div class="num">2</div><h3>Confirm</h3><p>The burn lands in a block. The USDC supply on LMEOW falls by that amount.</p></div>
+      <div class="ar"><svg viewBox="0 0 14 14"><path d="M2 7h10M8 3l4 4-4 4"/></svg></div>
+      <div class="st"><div class="num">3</div><h3>Release</h3><p>The bridge releases the same amount of USDC from the vault, once for that burn id.</p></div>
+      <div class="ar"><svg viewBox="0 0 14 14"><path d="M2 7h10M8 3l4 4-4 4"/></svg></div>
+      <div class="st"><div class="num">4</div><h3>Receive</h3><p>USDC arrives in the Solana wallet, the same dollar amount that was burned.</p></div>
+    </div>
+  </div>
+
+  <svg class="sv mt2" viewBox="0 0 680 104">
+    <text class="m" x="0" y="12" style="fill:#7fb8ff">THE BACKING RULE</text>
+    <rect x="0" y="24" width="292" height="48" rx="8" fill="rgba(127,184,255,.1)" stroke="#7fb8ff"/>
+    <text class="h" x="146" y="44" text-anchor="middle">USDC in the Solana vault</text>
+    <text class="s" x="146" y="60" text-anchor="middle">rises with deposits, falls with releases</text>
+    <text x="340" y="58" text-anchor="middle" style="font:italic 700 30px Tomorrow,Impact,sans-serif;fill:#69ffce">=</text>
+    <rect x="388" y="24" width="292" height="48" rx="8" fill="rgba(105,255,206,.08)" stroke="#69ffce"/>
+    <text class="h" x="534" y="44" text-anchor="middle">USDC supply on LMEOW</text>
+    <text class="s" x="534" y="60" text-anchor="middle">rises with mints, falls with burns</text>
+    <text class="s" x="340" y="94" text-anchor="middle">Both numbers are public. Anyone can compare the vault on Solana with the token supply a LMEOW node reports.</text>
+  </svg>
+
+  <div class="grid g2 mt2">
+    <div>
+      <h2>Guards the chain enforces</h2>
+      <ul class="b">
+        <li><strong>One mint per deposit.</strong> A mint id can be used once. The chain refuses a second mint that names the same deposit.</li>
+        <li><strong>One release per burn.</strong> A burn id can be used once, so a withdrawal is paid a single time.</li>
+        <li><strong>Only the authority mints.</strong> The mint authority is fixed in the token's launch. Every other address is refused.</li>
+        <li><strong>Holders burn their own.</strong> A burn spends only the sender's balance.</li>
+        <li><strong>Only the supply moves.</strong> USDC's name, ticker, decimals and artwork are fixed, like any token's.</li>
+      </ul>
+    </div>
+    <div class="tw" style="align-self:start">
+      <table class="t">
+        <tr><th colspan="2">USDC on LMEOW</th></tr>
+        <tr><td>Token type</td><td>Mintable, created by a type 12 launch</td></tr>
+        <tr><td>Decimals</td><td>6, matching USDC on Solana</td></tr>
+        <tr><td>Starting supply</td><td>0. Every unit comes from a deposit</td></tr>
+        <tr><td>Mint id</td><td>64 bytes: the Solana deposit signature</td></tr>
+        <tr><td>Burn id</td><td>64 bytes: the withdrawal reference</td></tr>
+        <tr><td>Fees</td><td>Paid in LMEOW, by size</td></tr>
+        <tr><td>Trades</td><td>USDC/LMEOW pool on LegendSwap</td></tr>
+      </table>
+    </div>
+  </div>
+  <div class="pf"><span>LMEOW · The Upgrade · Technical overview</span><span class="n">12</span></div>
+</section>
+
+<!-- 13 · MULTI-SEND -->
+<section class="page">
+  <div class="ph"><div class="sec"><b>07</b>Multi-send</div><svg viewBox="0 0 584 108"><use href="#wm"/></svg></div>
+  <h1 class="t">Multi-send: <em>64 payments, one transaction</em></h1>
+  <p class="lede">A multi-send pays LMEOW or any token to as many as 64 addresses at once. It carries one signature and pays one fee, which makes airdrops and payouts fast and cheap.</p>
+
+  <div class="grid g2">
+    <div class="card">
+      <svg class="sv" viewBox="0 0 320 236" id="fan">
+        <circle cx="46" cy="118" r="30" fill="url(#gMint)"/>
+        <text x="46" y="115" text-anchor="middle" style="font-size:10px;font-weight:700;fill:#090a16">1 tx</text>
+        <text x="46" y="128" text-anchor="middle" style="font-size:8px;fill:#090a16">1 signature</text>
+        <text class="m" x="46" y="170" text-anchor="middle">SENDER</text>
+        <text class="m" x="246" y="228" text-anchor="middle" style="fill:#ffc675">UP TO 64 RECIPIENTS</text>
+      </svg>
+    </div>
+    <div>
+      <h2>One signature, 64 payments</h2>
+      <p>A LMEOW signature is 3,309 bytes, because it is quantum-resistant. A multi-send pays for that signature once, then adds 40 bytes for each recipient.</p>
+      <div class="tw mt">
+        <table class="t">
+          <tr><th>Paying 64 addresses</th><th>64 transfers</th><th>1 multi-send</th></tr>
+          <tr><td>Signatures</td><td>64</td><td class="yes">1</td></tr>
+          <tr><td>Size on the chain</td><td>217,792 bytes</td><td class="yes">7,872 bytes</td></tr>
+          <tr><td>Fee at the floor</td><td>2.178 LMEOW</td><td class="yes">0.079 LMEOW</td></tr>
+          <tr><td>Wallet approvals</td><td>64</td><td class="yes">1</td></tr>
+          <tr><td>Blocks to settle</td><td>Spread over several</td><td class="yes">1</td></tr>
+        </table>
+      </div>
+      <div class="stats mt" style="grid-template-columns:repeat(3,1fr)">
+        <div class="stat"><div class="n c-amber">27×</div><div class="l">Smaller and cheaper</div></div>
+        <div class="stat"><div class="n c-amber">64</div><div class="l">Recipients per transaction</div></div>
+        <div class="stat"><div class="n c-amber">1,280</div><div class="l">Recipients from 20 sends</div></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid g3 mt2">
+    <div class="card tp"><span class="mono c-amber">Type 15</span><h3>LMEOW multi-send</h3><p>Pays the native coin. The amount on the transaction is the sum of every output.</p></div>
+    <div class="card tp"><span class="mono c-amber">Type 16</span><h3>Token multi-send</h3><p>Pays any token the same way, including USDC and launch tokens. The fee is still LMEOW.</p></div>
+    <div class="card tp"><span class="mono c-amber">In the launchpad</span><h3>Airdrop tool</h3><p>Paste a list of addresses and amounts, review the total, and approve once in the wallet.</p></div>
+  </div>
+
+  <div class="grid g2 mt2">
+    <div>
+      <h2>The rules</h2>
+      <ul class="b p">
+        <li><strong>2 to 64 recipients</strong> in each transaction.</li>
+        <li><strong>Each address appears once.</strong> The chain refuses a list that pays the same address twice.</li>
+        <li><strong>The total is checked.</strong> The amount must equal the sum of the outputs, to the last unit.</li>
+        <li><strong>All or nothing.</strong> Every recipient is paid in the same block, or the whole transaction is refused.</li>
+        <li><strong>Every recipient is indexed.</strong> The explorer lists each output, and each address sees the payment in its history.</li>
+      </ul>
+    </div>
+    <div>
+      <h2>Built for</h2>
+      <ul class="b p">
+        <li><strong>Airdrops.</strong> Reach a community of thousands in a handful of transactions.</li>
+        <li><strong>Launch distributions.</strong> Send team, partner and campaign allocations in one visible move.</li>
+        <li><strong>Payouts.</strong> Pay contributors, winners or pool miners in LMEOW or USDC.</li>
+        <li><strong>Treasury operations.</strong> Batch routine payments and keep one clean record for each run.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="pf"><span>LMEOW · The Upgrade · Technical overview</span><span class="n">13</span></div>
+</section>
+
+<!-- 14 · HOLDER REWARDS -->
+<section class="page">
+  <div class="ph"><div class="sec"><b>08</b>Holder rewards</div><svg viewBox="0 0 584 108"><use href="#wm"/></svg></div>
+  <h1 class="t">Every launch pays <em>Legendary holders</em></h1>
+  <p class="lede">Each launch on LMEOW sets aside 4% of its supply for the people who hold the Legendary token on Solana. The chain keeps that share in a vault and pays it out by a published snapshot.</p>
+
+  <div class="flow p">
+    <div class="st"><div class="num">1</div><h3>Vault</h3><p>The launch transaction moves 4% of the supply into a vault. The vault belongs to the chain and has no key.</p></div>
+    <div class="ar"><svg viewBox="0 0 14 14"><path d="M2 7h10M8 3l4 4-4 4"/></svg></div>
+    <div class="st"><div class="num">2</div><h3>Graduate</h3><p>The token bonds and its LegendSwap pool opens. The chain marks the graduation height.</p></div>
+    <div class="ar"><svg viewBox="0 0 14 14"><path d="M2 7h10M8 3l4 4-4 4"/></svg></div>
+    <div class="st"><div class="num">3</div><h3>Snapshot</h3><p>The holder oracle reads Legendary token balances on Solana and publishes every qualifying wallet.</p></div>
+    <div class="ar"><svg viewBox="0 0 14 14"><path d="M2 7h10M8 3l4 4-4 4"/></svg></div>
+    <div class="st"><div class="num">4</div><h3>Claim</h3><p>Each holder signs a claim with their Legendary wallet and receives their share on LMEOW.</p></div>
+  </div>
+
+  <svg class="sv mt2" viewBox="0 0 680 176">
+    <text class="m" x="0" y="12" style="fill:#ffb273">THE SNAPSHOT · QUALIFYING LEGENDARY BALANCES ON SOLANA</text>
+    <rect x="0" y="22" width="231" height="30" rx="4" fill="#ffb273"/>
+    <rect x="233" y="22" width="161" height="30" rx="4" fill="#ffc675"/>
+    <rect x="396" y="22" width="120" height="30" rx="4" fill="#bc99ff"/>
+    <rect x="518" y="22" width="93" height="30" rx="4" fill="#7fb8ff"/>
+    <rect x="613" y="22" width="67" height="30" rx="4" fill="#69ffce"/>
+    <g style="font-size:10px;font-weight:700" text-anchor="middle">
+      <text x="115" y="41" style="fill:#090a16">Holder A · 34%</text><text x="313" y="41" style="fill:#090a16">Holder B · 24%</text><text x="456" y="41" style="fill:#090a16">C · 18%</text><text x="564" y="41" style="fill:#090a16">D · 14%</text><text x="646" y="41" style="fill:#090a16">E · 10%</text>
+    </g>
+    <polygon points="0,54 231,54 276,118 140,118" fill="rgba(255,178,115,.16)"/>
+    <polygon points="233,54 394,54 372,118 278,118" fill="rgba(255,198,117,.16)"/>
+    <polygon points="396,54 516,54 444,118 374,118" fill="rgba(188,153,255,.16)"/>
+    <polygon points="518,54 611,54 500,118 446,118" fill="rgba(127,184,255,.16)"/>
+    <polygon points="613,54 680,54 540,118 502,118" fill="rgba(105,255,206,.16)"/>
+    <rect x="140" y="120" width="136" height="30" rx="4" fill="#ffb273"/>
+    <rect x="278" y="120" width="94" height="30" rx="4" fill="#ffc675"/>
+    <rect x="374" y="120" width="70" height="30" rx="4" fill="#bc99ff"/>
+    <rect x="446" y="120" width="54" height="30" rx="4" fill="#7fb8ff"/>
+    <rect x="502" y="120" width="38" height="30" rx="4" fill="#69ffce"/>
+    <g style="font-size:10px;font-weight:700" text-anchor="middle">
+      <text x="208" y="139" style="fill:#090a16">34%</text><text x="325" y="139" style="fill:#090a16">24%</text><text x="409" y="139" style="fill:#090a16">18%</text><text x="473" y="139" style="fill:#090a16">14%</text><text x="521" y="139" style="fill:#090a16">10%</text>
+    </g>
+    <text class="m" x="340" y="168" text-anchor="middle" style="fill:#ffb273">THE 4% VAULT · SHARED IN THE SAME PROPORTIONS</text>
+  </svg>
+
+  <div class="grid g2 mt2">
+    <div>
+      <h2>Who qualifies</h2>
+      <ul class="b p">
+        <li><strong>Hold the Legendary token on Solana.</strong> The snapshot reads mint <code>GPiHbgbv…JULGND</code>. LMEOW is the chain's native coin, and Legendary is the token that earns.</li>
+        <li><strong>More than 0.05% of the Legendary supply.</strong> Every node checks that each listed wallet passes this line.</li>
+        <li><strong>Real wallets.</strong> Program-owned accounts, such as pools and vaults, stay out of the payout set.</li>
+        <li><strong>Up to 2,000 holders</strong> in each snapshot.</li>
+        <li><strong>One snapshot per token,</strong> stamped with its Solana slot and supply, and kept on the chain for good.</li>
+      </ul>
+    </div>
+    <div>
+      <h2>How a share is worked out</h2>
+      <div class="formula">share = <i>vault × your balance</i><br>&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;÷ <i>all qualifying balances</i></div>
+      <div class="card tp">
+        <span class="mono c-peach">Worked example</span>
+        <table class="t tight">
+          <tr><td>Token supply</td><td>1,000,000,000 NINE</td></tr>
+          <tr><td>Reward vault, 4%</td><td>40,000,000 NINE</td></tr>
+          <tr><td>Your part of the qualifying total</td><td>5%</td></tr>
+          <tr><td>Your reward</td><td><strong>2,000,000 NINE</strong></td></tr>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid g3 mt2">
+    <div class="callout p"><p><strong>Hold once, earn from every launch.</strong> Each graduating token brings its own vault and its own snapshot.</p></div>
+    <div class="callout p"><p><strong>One claim per token.</strong> The chain marks each holder's share as claimed the moment it is paid.</p></div>
+    <div class="callout p"><p><strong>Paid on LMEOW.</strong> Rewards arrive as the launched token, on the LMEOW address the holder has bound.</p></div>
+  </div>
+  <div class="pf"><span>LMEOW · The Upgrade · Technical overview</span><span class="n">14</span></div>
+</section>
+
+<!-- 15 · WALLET BINDING -->
+<section class="page">
+  <div class="ph"><div class="sec"><b>09</b>Wallet binding</div><svg viewBox="0 0 584 108"><use href="#wm"/></svg></div>
+  <h1 class="t">Two chains, two signatures, <em>one identity</em></h1>
+  <p class="lede">Rewards are earned on Solana and paid on LMEOW. A bind joins the two: the holder's Legendary wallet and their LMEOW wallet each sign, and the chain stores the pair.</p>
+
+  <svg class="sv" viewBox="0 0 680 410">
+    <!-- Legendary wallet -->
+    <rect class="box" x="0" y="8" width="206" height="132" rx="10" style="stroke:#bc99ff"/>
+    <circle cx="34" cy="44" r="16" fill="url(#gViolet)"/>
+    <path d="M27 44a7 7 0 1114 0v2h-14zM25 46h18v9H25z" fill="#090a16" transform="translate(0 -4)"/>
+    <text class="h" x="60" y="40">Legendary wallet</text>
+    <text class="m" x="60" y="54" style="fill:#bc99ff">SOLANA · ED25519</text>
+    <text class="s" x="18" y="84">Holds Legendary on Solana.</text>
+    <text class="s" x="18" y="98">Named in the holder snapshot.</text>
+    <rect x="18" y="108" width="170" height="20" rx="5" fill="#0b0b1c"/><text class="m" x="26" y="121.500">SOLANA WALLET ADDRESS</text>
+
+    <!-- message -->
+    <rect x="236" y="8" width="208" height="132" rx="10" fill="#0b0b1c" stroke="rgba(184,179,242,.38)"/>
+    <text class="m" x="252" y="30" style="fill:#69ffce">THE BIND MESSAGE</text>
+    <rect x="252" y="40" width="176" height="19" rx="4" fill="#16152f"/><text class="m" x="260" y="53" style="fill:#f9f7ff">LMEOW-SOL-BIND-V1</text>
+    <rect x="252" y="63" width="176" height="19" rx="4" fill="#16152f"/><text class="m" x="260" y="76">NETWORK NAME</text>
+    <rect x="252" y="86" width="176" height="19" rx="4" fill="#16152f"/><text class="m" x="260" y="99" style="fill:#69ffce">LMEOW ADDRESS</text>
+    <rect x="252" y="109" width="176" height="19" rx="4" fill="#16152f"/><text class="m" x="260" y="122" style="fill:#bc99ff">SOLANA WALLET</text>
+
+    <!-- LMEOW wallet -->
+    <rect class="box" x="474" y="8" width="206" height="132" rx="10" style="stroke:#69ffce"/>
+    <circle cx="508" cy="44" r="16" fill="url(#gMint)"/>
+    <path d="M27 44a7 7 0 1114 0v2h-14zM25 46h18v9H25z" fill="#090a16" transform="translate(474 -4)"/>
+    <text class="h" x="534" y="40">LMEOW wallet</text>
+    <text class="m" x="534" y="54" style="fill:#69ffce">LMEOW · ML-DSA-65</text>
+    <text class="s" x="492" y="84">Receives the rewards.</text>
+    <text class="s" x="492" y="98">Web, Chrome or Android.</text>
+    <rect x="492" y="108" width="170" height="20" rx="5" fill="#0b0b1c"/><text class="m" x="500" y="121.500">LMEOW1… ADDRESS</text>
+
+    <!-- arrows to tx -->
+    <path class="ln svv" d="M103 140V224H168" marker-end="url(#av)"/>
+    <path class="ln sm" d="M577 140V224H512" marker-end="url(#am)"/>
+    <path class="ln sd" d="M340 140V188" stroke-dasharray="3 4" marker-end="url(#ad)"/>
+    <circle cx="103" cy="166" r="11" fill="#bc99ff"/><text x="103" y="170" text-anchor="middle" style="font-size:11px;font-weight:700;fill:#090a16">1</text>
+    <text class="h" x="120" y="164">Signs the bind message</text>
+    <text class="s" x="120" y="177">Approve in the Solana wallet.</text>
+    <circle cx="577" cy="166" r="11" fill="#69ffce"/><text x="577" y="170" text-anchor="middle" style="font-size:11px;font-weight:700;fill:#090a16">2</text>
+    <text class="h" x="560" y="164" text-anchor="end">Signs the bind transaction</text>
+    <text class="s" x="560" y="177" text-anchor="end">Approve in the LMEOW wallet.</text>
+
+    <!-- tx -->
+    <rect x="170" y="190" width="340" height="76" rx="10" fill="rgba(255,178,115,.08)" stroke="#ffb273" stroke-width="1.500"/>
+    <text class="hd" x="340" y="214" text-anchor="middle">Bind transaction · type 19</text>
+    <rect x="184" y="226" width="150" height="26" rx="13" fill="rgba(188,153,255,.16)" stroke="#bc99ff"/>
+    <text class="m" x="259" y="242.500" text-anchor="middle" style="fill:#bc99ff">✓ ED25519 SIGNATURE</text>
+    <rect x="346" y="226" width="150" height="26" rx="13" fill="rgba(105,255,206,.12)" stroke="#69ffce"/>
+    <text class="m" x="421" y="242.500" text-anchor="middle" style="fill:#69ffce">✓ ML-DSA-65 SIGNATURE</text>
+
+    <path class="ln sp" d="M340 266V300" marker-end="url(#ap)"/>
+    <circle cx="340" cy="282" r="11" fill="#ffb273"/><text x="340" y="286" text-anchor="middle" style="font-size:11px;font-weight:700;fill:#090a16">3</text>
+    <text class="s" x="358" y="286">Every node verifies both signatures.</text>
+
+    <!-- chain record -->
+    <rect x="0" y="302" width="680" height="60" rx="10" fill="rgba(105,255,206,.07)" stroke="rgba(105,255,206,.5)"/>
+    <text class="m" x="18" y="322" style="fill:#69ffce">STORED ON THE LMEOW CHAIN</text>
+    <rect x="18" y="330" width="250" height="22" rx="5" fill="#16152f" stroke="#bc99ff"/><text class="m" x="143" y="344.500" text-anchor="middle" style="fill:#bc99ff">LEGENDARY WALLET (SOLANA)</text>
+    <path class="ln sm" d="M276 341H404" marker-start="url(#am)" marker-end="url(#am)"/>
+    <text class="m" x="340" y="335" text-anchor="middle">BOUND</text>
+    <rect x="412" y="330" width="250" height="22" rx="5" fill="#16152f" stroke="#69ffce"/><text class="m" x="537" y="344.500" text-anchor="middle" style="fill:#69ffce">LMEOW ADDRESS</text>
+
+    <path class="ln sp" d="M340 362V378" marker-end="url(#ap)"/>
+    <rect x="96" y="380" width="488" height="28" rx="14" fill="rgba(255,178,115,.1)" stroke="#ffb273"/>
+    <circle cx="112" cy="394" r="11" fill="#ffb273"/><text x="112" y="398" text-anchor="middle" style="font-size:11px;font-weight:700;fill:#090a16">4</text>
+    <text class="h" x="130" y="398">Every reward claim from this Legendary wallet pays this LMEOW address.</text>
+  </svg>
+
+  <div class="grid g2 mt2">
+    <div>
+      <h2>Binding on Legendary.fun</h2>
+      <ul class="b v">
+        <li><strong>Connect both wallets.</strong> The Legendary wallet on Solana and the LMEOW wallet, side by side on one page.</li>
+        <li><strong>Approve twice.</strong> The Solana wallet signs the bind message. The LMEOW wallet signs and sends the bind transaction.</li>
+        <li><strong>Bound in one block.</strong> About a minute later the pair is on the chain, and the page shows it.</li>
+        <li><strong>Claim with one tap.</strong> For each graduated token, the Legendary wallet signs the claim and the reward lands on the bound address.</li>
+      </ul>
+    </div>
+    <div>
+      <h2>What the bind guarantees</h2>
+      <ul class="b">
+        <li><strong>Proof from both sides.</strong> The chain accepts a bind only when both signatures match the two addresses named in it.</li>
+        <li><strong>One payout address.</strong> A claim is accepted only from the bound LMEOW address, and pays only that address.</li>
+        <li><strong>Tied to the network.</strong> The message names the LMEOW network, so a signature serves that network alone.</li>
+        <li><strong>Yours to update.</strong> The same two wallets can sign a new bind to move to a new LMEOW address.</li>
+        <li><strong>Keys stay home.</strong> Each wallet signs on its own device. The site receives signatures only.</li>
+      </ul>
+    </div>
+  </div>
+  <div class="grid g3 mt2">
+    <div class="callout v"><p><strong>Bind once.</strong> One bind covers every launch. Each new reward follows it to the same LMEOW address.</p></div>
+    <div class="callout v"><p><strong>Costs only the fee.</strong> A bind moves no LMEOW. The sender pays the network fee for one transaction.</p></div>
+    <div class="callout v"><p><strong>Public and checkable.</strong> Any node returns the pair for a Legendary wallet or a LMEOW address at <code>/bind</code>.</p></div>
+  </div>
+  <div class="pf"><span>LMEOW · The Upgrade · Technical overview</span><span class="n">15</span></div>
+</section>
+
+<!-- 16 · WALLETS -->
+<section class="page">
+  <div class="ph"><div class="sec"><b>10</b>Wallets</div><svg viewBox="0 0 584 108"><use href="#wm"/></svg></div>
+  <h1 class="t">Three wallets, <em>one experience</em></h1>
+  <p class="lede">The web wallet, the Chrome extension and the Android app share one design and one engine. The same 24 words open the same accounts on all three.</p>
+
+  <div class="devices">
+    <div class="dev">
+      <div class="browser">
+        <div class="bar"><i></i><i></i><i></i><span>legendary.fun/wallet</span></div>
+        <div class="in">
+          <div class="wm">
+            <div class="top"><div class="chip"><i>A1</i><div><b>Account 1</b><span>lmeow1q…7k2a</span></div></div><div class="btns"><span>Menu</span><span>Lock</span></div></div>
+            <span class="pill">LMEOW Mainnet</span>
+            <div class="bal">128,450 LMEOW</div>
+            <div class="usd">lmeow1q…7k2a</div>
+            <div class="acts"><div><i>↑</i>Send</div><div><i>↓</i>Receive</div></div>
+            <h4>Tokens</h4>
+            <div class="row"><i style="background:#f3ead7 url('../../src/skin/icon.png') center/86% no-repeat"></i><div><b>LMEOW</b><span>Native coin</span></div><em>128,450</em></div>
+            <div class="row"><i style="background:linear-gradient(135deg,#9ccbff,#3f86e0)"></i><div><b>USDC</b><span>Bridged from Solana</span></div><em>2,500.00</em></div>
+            <div class="row"><i style="background:linear-gradient(135deg,#8c60ff,#69ffce)"></i><div><b>NINE</b><span>Nine Lives</span></div><em>4,200,000</em></div>
+          </div>
+        </div>
+      </div>
+      <div class="cap"><b>Web wallet</b>Inside Legendary.fun</div>
+    </div>
+
+    <div class="dev">
+      <div class="ext">
+        <div class="bar"><i></i>LMEOW Wallet</div>
+        <div class="wm">
+          <div class="back">Back</div>
+          <div class="ttl">Send</div>
+          <label>Asset</label>
+          <div class="fld">USDC <span style="color:#9a9aa6">▾</span></div>
+          <label>Recipient</label>
+          <div class="fld mn">lmeow1q9c4…w8fe3h</div>
+          <label>Amount</label>
+          <div class="fld">250.00 <small>Max</small></div>
+          <div class="note">Available 2,500.00 USDC</div>
+          <div class="sum">
+            <div><span>Network fee</span><b>0.054 LMEOW</b></div>
+            <div><span>Arrives in</span><b>about 1 minute</b></div>
+          </div>
+          <div class="cta">Send</div>
+        </div>
+      </div>
+      <div class="cap"><b>Chrome extension</b>Connects to any dApp</div>
+    </div>
+
+    <div class="dev">
+      <div class="phone">
+        <div class="wm">
+          <div class="back">Back</div>
+          <div class="ttl">Accounts</div>
+          <div class="note" style="margin:0 0 8px">Each account comes from the same 24 words.</div>
+          <div class="acc on"><i></i><div><b>Account 1</b><span>lmeow1q…7k2a</span></div><em>Selected</em></div>
+          <div class="acc"><i></i><div><b>Trading</b><span>lmeow1q…m4xd</span></div><em>Switch</em></div>
+          <div class="acc"><i></i><div><b>Rewards</b><span>lmeow1q…9tze</span></div><em>Switch</em></div>
+          <div class="cta">Create account</div>
+          <div class="cta ghost">Rename account</div>
+        </div>
+      </div>
+      <div class="cap"><b>Android app</b>With a built-in dApp browser</div>
+    </div>
+  </div>
+
+  <div class="grid g3 mt2">
+    <div class="card tv"><h3>Many accounts, one phrase</h3><p>Account 1, 2, 3 and beyond all come from the same 24 words. Name them, switch between them, and restore them all on a new device.</p></div>
+    <div class="card tv"><h3>Send and receive</h3><p>Send LMEOW or any token from a dedicated page with a MAX button and a fee preview. Receive shows the address, ready to copy.</p></div>
+    <div class="card tv"><h3>Every token in view</h3><p>LMEOW, USDC and every launch token appear with their artwork and balance the moment they arrive.</p></div>
+    <div class="card tv"><h3>A guarded recovery phrase</h3><p>The phrase is encrypted on the device. Revealing it takes the password and passes a clear warning. A backup file can be saved during setup.</p></div>
+    <div class="card tv"><h3>Networks and RPC</h3><p>Switch between main, test and local networks, or point the wallet at your own node, from the settings menu.</p></div>
+    <div class="card tv"><h3>Quantum-resistant signing</h3><p>Every transaction is signed on the device with ML-DSA-65. The backup key is derived from the same phrase.</p></div>
+  </div>
+
+  <div class="callout v mt2"><p><strong>One engine in three shells.</strong> The web wallet, the extension and the Android app run the same wallet code, so a feature that ships in one ships in all three.</p></div>
+  <div class="pf"><span>LMEOW · The Upgrade · Technical overview</span><span class="n">16</span></div>
+</section>
+
+<!-- 17 · DAPP CONNECTION -->
+<section class="page">
+  <div class="ph"><div class="sec"><b>10</b>dApp connection</div><svg viewBox="0 0 584 108"><use href="#wm"/></svg></div>
+  <h1 class="t">Connecting a dApp: <em>window.lmeow</em></h1>
+  <p class="lede">Each wallet gives a site the same small provider. A site asks to connect, then asks the wallet to sign. The user approves both in the wallet's own window.</p>
+
+  <svg class="sv" viewBox="0 0 680 262">
+    <g text-anchor="middle">
+      <rect class="box" x="10" y="4" width="130" height="34" rx="7"/><text class="h" x="75" y="19">dApp</text><text class="s" x="75" y="31">Legendary.fun</text>
+      <rect class="box" x="186" y="4" width="130" height="34" rx="7" style="stroke:#bc99ff"/><text class="h" x="251" y="19">window.lmeow</text><text class="s" x="251" y="31">injected provider</text>
+      <rect class="box" x="362" y="4" width="130" height="34" rx="7" style="stroke:#69ffce"/><text class="h" x="427" y="19">LMEOW wallet</text><text class="s" x="427" y="31">keys stay here</text>
+      <rect class="box" x="538" y="4" width="130" height="34" rx="7"/><text class="h" x="603" y="19">LMEOW node</text><text class="s" x="603" y="31">RPC</text>
+    </g>
+    <path class="ln sd" d="M75 38V256M251 38V256M427 38V256M603 38V256" stroke-dasharray="2 5" style="stroke-width:1"/>
+    <g>
+      <path class="ln svv" d="M75 66H249" marker-end="url(#av)"/><text class="m" x="82" y="60" style="fill:#f9f7ff">1 · LMEOW_REQUESTACCOUNTS</text>
+      <path class="ln svv" d="M251 94H425" marker-end="url(#av)"/><text class="m" x="258" y="88" style="fill:#f9f7ff">2 · CONNECT THIS SITE?</text>
+      <path class="ln sm" d="M427 122H77" stroke-dasharray="5 4" marker-end="url(#am)"/><text class="m" x="258" y="116" style="fill:#69ffce">3 · USER APPROVES · ADDRESS RETURNED</text>
+      <path class="ln svv" d="M75 156H249" marker-end="url(#av)"/><text class="m" x="82" y="150" style="fill:#f9f7ff">4 · LMEOW_SIGNANDSEND</text>
+      <path class="ln svv" d="M251 184H425" marker-end="url(#av)"/><text class="m" x="258" y="178" style="fill:#f9f7ff">5 · CONFIRM WINDOW</text>
+      <path class="ln sm" d="M427 212H601" marker-end="url(#am)"/><text class="m" x="434" y="206" style="fill:#69ffce">6 · SIGNED TRANSACTION</text>
+      <path class="ln sp" d="M603 240H77" stroke-dasharray="5 4" marker-end="url(#ap)"/><text class="m" x="258" y="234" style="fill:#ffb273">7 · TRANSACTION ID · IN THE NEXT BLOCK</text>
+    </g>
+  </svg>
+
+  <div class="grid g2 mt2">
+    <div>
+      <h2>The provider</h2>
+      <div class="tw">
+        <table class="t">
+          <tr><th>Method</th><th>What it does</th></tr>
+          <tr><td><code>lmeow_requestAccounts</code></td><td>Asks the user to connect this site and returns the address</td></tr>
+          <tr><td><code>lmeow_accounts</code></td><td>Returns the connected address</td></tr>
+          <tr><td><code>lmeow_network</code></td><td>Returns the wallet's network and node</td></tr>
+          <tr><td><code>lmeow_signAndSend</code></td><td>Shows the confirm window, signs and submits</td></tr>
+          <tr><td><code>lmeow_disconnect</code></td><td>Ends the site's connection</td></tr>
+        </table>
+      </div>
+      <p class="mt">The provider announces itself with an <code>lmeow#initialized</code> event, so a page can show its connect button as soon as a wallet is present.</p>
+    </div>
+    <div>
+      <h2>Aligned across all three</h2>
+      <div class="tw">
+        <table class="t tight">
+          <tr><th>Feature</th><th>Web</th><th>Chrome</th><th>Android</th></tr>
+          <tr><td>Create and restore with 24 words</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+          <tr><td>Many accounts from one phrase</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+          <tr><td>Send and receive LMEOW and tokens</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+          <tr><td>Token list with balances</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+          <tr><td>dApp connection</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+          <tr><td>Transaction confirm window</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+          <tr><td>Password-protected phrase reveal</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+          <tr><td>Recovery phrase backup file</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+          <tr><td>Network and RPC settings</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+          <tr><td>Password lock</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid g3 mt2">
+    <div class="card tm"><span class="mono c-mint">Per-site approval</span><p>A site sees an address only after the user connects it. Each site is approved on its own and can be removed in settings.</p></div>
+    <div class="card tm"><span class="mono c-mint">Clear confirmations</span><p>The confirm window names the action, the asset, the amount and the fee in plain words before anything is signed.</p></div>
+    <div class="card tm"><span class="mono c-mint">Keys never leave</span><p>The password, the 24 words and the keys stay on the device. A site receives an address and a transaction id.</p></div>
+  </div>
+  <div class="pf"><span>LMEOW · The Upgrade · Technical overview</span><span class="n">17</span></div>
+</section>
+
+<!-- 18 · DEVELOPER REFERENCE -->
+<section class="page">
+  <div class="ph"><div class="sec"><b>11</b>Developer reference</div><svg viewBox="0 0 584 108"><use href="#wm"/></svg></div>
+  <h1 class="t">Build on <em>LMEOW</em></h1>
+  <p class="lede">Everything a site or a bot needs is a plain HTTP call to a node, plus the wallet provider for signing. The whole stack is open source TypeScript that Node.js runs directly.</p>
+
+  <div class="grid g32">
+    <div>
+      <h2>Node RPC</h2>
+      <div class="tw">
+        <table class="t tight">
+          <tr><th>Call</th><th>Returns</th></tr>
+          <tr><td><code>GET /status</code></td><td>Height, network, activation heights</td></tr>
+          <tr><td><code>GET /account/&lt;address&gt;</code></td><td>LMEOW balance and counter</td></tr>
+          <tr><td><code>GET /account/&lt;address&gt;/tokens</code></td><td>Token balances of the address</td></tr>
+          <tr><td><code>GET /account/&lt;address&gt;/lp</code></td><td>LP shares of the address</td></tr>
+          <tr><td><code>GET /tokens</code></td><td>Every launched token</td></tr>
+          <tr><td><code>GET /token/&lt;id or ticker&gt;</code></td><td>One token with its metadata</td></tr>
+          <tr><td><code>GET /token/&lt;id&gt;/holders</code></td><td>Holders and balances</td></tr>
+          <tr><td><code>GET /token/&lt;id&gt;/rewards</code></td><td>Vault, snapshot and claims</td></tr>
+          <tr><td><code>GET /holders</code></td><td>LMEOW holders</td></tr>
+          <tr><td><code>GET /pools</code></td><td>Every LegendSwap pool</td></tr>
+          <tr><td><code>GET /pool/&lt;token id&gt;</code></td><td>Reserves and LP supply</td></tr>
+          <tr><td><code>GET /bind/&lt;wallet&gt;</code></td><td>The bound wallet pair</td></tr>
+          <tr><td><code>POST /tx</code></td><td>Submits a signed transaction</td></tr>
+        </table>
+      </div>
+    </div>
+    <div>
+      <h2>Wallet actions</h2>
+      <p>One call signs and sends. The wallet builds the transaction, sets the fee and shows the confirm window.</p>
+      <div class="tw">
+        <table class="t tight">
+          <tr><th>Kind</th><th>Transaction</th></tr>
+          <tr><td><code>send</code></td><td>LMEOW transfer</td></tr>
+          <tr><td><code>tokenSend</code></td><td>Token transfer</td></tr>
+          <tr><td><code>launch</code></td><td>Token launch</td></tr>
+          <tr><td><code>swap</code></td><td>LegendSwap trade</td></tr>
+          <tr><td><code>liquidity</code></td><td>Add liquidity</td></tr>
+          <tr><td><code>removeLiquidity</code></td><td>Remove liquidity</td></tr>
+          <tr><td><code>airdrop</code></td><td>Multi-send</td></tr>
+          <tr><td><code>mint</code> · <code>burn</code></td><td>Mintable token supply</td></tr>
+          <tr><td><code>bind</code> · <code>claim</code></td><td>Holder rewards</td></tr>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid g2 mt2">
+    <div>
+      <h2>Connect and swap</h2>
+<pre class="code"><span class="c">// Connect the user's LMEOW wallet</span>
+<span class="k">const</span> [address] = <span class="k">await</span> window.lmeow.request({
+  method: <span class="s">'lmeow_requestAccounts'</span>,
+});
+
+<span class="c">// Swap 100 LMEOW for a token on LegendSwap</span>
+<span class="k">await</span> window.lmeow.request({
+  method: <span class="s">'lmeow_signAndSend'</span>,
+  params: {
+    kind: <span class="s">'swap'</span>,
+    fields: {
+      tokenId,              <span class="c">// 64-character CA</span>
+      side: 0,              <span class="c">// 0 spends LMEOW</span>
+      amount: <span class="s">'10000000000'</span>, <span class="c">// in paws</span>
+      minOut,               <span class="c">// least accepted</span>
+    },
+  },
+});</pre>
+    </div>
+    <div>
+      <h2>Read the market</h2>
+<pre class="code"><span class="c">// Price of a token from its pool</span>
+<span class="k">const</span> pool = <span class="k">await</span> fetch(
+  node + <span class="s">'/pool/'</span> + tokenId,
+).then((r) =&gt; r.json());
+
+<span class="c">// Reward status and the bound address</span>
+<span class="k">const</span> rewards = <span class="k">await</span> fetch(
+  node + <span class="s">'/token/'</span> + tokenId + <span class="s">'/rewards'</span>,
+).then((r) =&gt; r.json());
+<span class="k">const</span> bind = <span class="k">await</span> fetch(
+  node + <span class="s">'/bind/'</span> + solanaWallet,
+).then((r) =&gt; r.json());</pre>
+      <div class="tw mt">
+        <table class="t tight">
+          <tr><th>Network</th><th>Addresses</th><th>Peer</th><th>RPC</th></tr>
+          <tr><td>main</td><td><code>lmeow1</code></td><td>9333</td><td>9332</td></tr>
+          <tr><td>testnet</td><td><code>tlmeow1</code></td><td>19333</td><td>19332</td></tr>
+          <tr><td>regtest</td><td><code>rlmeow1</code></td><td>29333</td><td>29332</td></tr>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid g3 mt2">
+    <div class="card"><span class="mono c-mint">Run the whole stack</span><p><code>npm run testnet</code> starts a node, a miner and the launchpad on one machine.</p></div>
+    <div class="card"><span class="mono c-mint">No build step</span><p>Node.js 24 runs the TypeScript source as it is. The rules live in <code>src/core</code>.</p></div>
+    <div class="card"><span class="mono c-mint">Open source</span><p>MIT licensed, with tests for the token, pool and reward rules.</p></div>
+  </div>
+  <div class="pf"><span>LMEOW · The Upgrade · Technical overview</span><span class="n">18</span></div>
+</section>
+
+<!-- 19 · SECURITY AND CLOSE -->
+<section class="page close">
+  <div class="band"></div>
+  <div class="ph"><div class="sec"><b>12</b>Security by design</div><svg viewBox="0 0 584 108"><use href="#wm"/></svg></div>
+  <h1 class="t">Safety is <em>in the rules</em></h1>
+  <p class="lede">Each feature in the upgrade is a consensus rule. Every node enforces the same checks on every block, so the guarantees below hold for every wallet, site and bot.</p>
+
+  <div class="grid g2">
+    <div class="card tm"><h3>Post-quantum signatures everywhere</h3><p>Launches, swaps, bridge moves and claims are signed with ML-DSA-65, the same as a LMEOW transfer. A hash-based backup key stands behind every address.</p></div>
+    <div class="card tm"><h3>No replays</h3><p>Signatures name the network and its first block. Address counters, mint ids and burn ids each work once.</p></div>
+    <div class="card tv"><h3>Launches that stay as signed</h3><p>A launch token's supply and settings are fixed for good. Swaps, liquidity and claims move balances and leave the supply untouched.</p></div>
+    <div class="card tv"><h3>Pools that stay solvent</h3><p>Pool math uses whole numbers with overflow checks. Minimum-out guards protect swaps, deposits and withdrawals.</p></div>
+    <div class="card tb"><h3>A fully backed bridge asset</h3><p>USDC on LMEOW is minted only by the bridge authority and only once for each Solana deposit. Supply on LMEOW equals USDC in the vault.</p></div>
+    <div class="card tb"><h3>One door for capital</h3><p>USDC is the asset that crosses. Token liquidity stays in LegendSwap pools, and flows in and out are simple to measure.</p></div>
+    <div class="card tp"><h3>Reward vaults with no key</h3><p>The 4% vault belongs to the chain. It pays only holders named in the published snapshot, each one a single time.</p></div>
+    <div class="card tp"><h3>Claims that reach the right owner</h3><p>A bind needs a signature from both wallets. A claim needs the Legendary wallet's signature and pays only the bound LMEOW address.</p></div>
+    <div class="card"><h3>A snapshot every node checks</h3><p>Only the holder oracle can publish a snapshot, once for each graduated token. Nodes verify that every listed wallet passes the 0.05% line.</p></div>
+    <div class="card"><h3>Wallets that keep secrets local</h3><p>The recovery phrase is encrypted on the device. Sites connect one by one, and every transaction is shown before it is signed.</p></div>
+  </div>
+
+  <div style="position:absolute;left:15mm;right:15mm;bottom:22mm">
+    <div class="kicker">The LMEOW ecosystem</div>
+    <h1 class="t" style="font-size:40px;margin-bottom:12px">Launch it. Trade it. <em>Hold it.</em></h1>
+    <p class="lede" style="margin-bottom:14px">Launch on Legendary.fun. Trade on LegendSwap. Bring dollars in as USDC. Earn from every launch by holding Legendary on Solana. All of it secured by proof of work and quantum-resistant signatures.</p>
+    <div class="stats" style="grid-template-columns:repeat(4,1fr)">
+      <div class="stat"><div class="l" style="margin:0 0 5px">Website</div><div class="n" style="font-size:15px">lmeow.org</div></div>
+      <div class="stat"><div class="l" style="margin:0 0 5px">Launchpad</div><div class="n" style="font-size:15px">legendary.fun</div></div>
+      <div class="stat"><div class="l" style="margin:0 0 5px">Source</div><div class="n" style="font-size:15px">github.com/legendarymath/lmeow</div></div>
+      <div class="stat"><div class="l" style="margin:0 0 5px">Community</div><div class="n" style="font-size:15px">t.me/join_lmeow</div></div>
+    </div>
+  </div>
+  <div class="pf"><span>LMEOW · The Upgrade · Technical overview</span><span class="n">19</span></div>
+</section>
+
+
+<script>
+  // Share spare height on each sheet between its section gaps, up to 46px a gap.
+  function spread() {
+    for (const sheet of document.querySelectorAll('.page:not(.cover)')) {
+      const foot = sheet.querySelector('.pf');
+      const gaps = [...sheet.children].filter((node) => node.classList.contains('mt2'));
+      if (!foot || !gaps.length) continue;
+      let lowest = 0;
+      for (const node of sheet.children) {
+        if (node === foot || getComputedStyle(node).position === 'absolute') continue;
+        lowest = Math.max(lowest, node.getBoundingClientRect().bottom);
+      }
+      const spare = foot.getBoundingClientRect().top - lowest - 28;
+      const extra = Math.min(46, Math.floor(spare / gaps.length));
+      if (extra > 0) for (const node of gaps) node.style.marginTop = 16 + extra + 'px';
+    }
+    document.documentElement.dataset.ready = '1';
+  }
+  window.addEventListener('load', () => document.fonts.ready.then(spread));
+
+  // Launch split waffle: 100 cells, 95 launch supply, 4 holder rewards, 1 treasury.
+  const waffle = document.getElementById('waffle');
+  for (let i = 0; i < 100; i++) {
+    const cell = document.createElement('i');
+    if (i >= 99) cell.className = 'tz';
+    else if (i >= 95) cell.className = 'r';
+    waffle.appendChild(cell);
+  }
+
+  // Multi-send fan: one sender, an 8 by 8 grid of recipients.
+  const fan = document.getElementById('fan');
+  const NS = 'http://www.w3.org/2000/svg';
+  for (let row = 0; row < 8; row++) {
+    const y = 34 + row * 24;
+    const line = document.createElementNS(NS, 'path');
+    line.setAttribute('d', 'M76 118C130 118 130 ' + y + ' 170 ' + y);
+    line.setAttribute('class', 'ln');
+    line.setAttribute('stroke', 'rgba(255,198,117,.55)');
+    line.setAttribute('style', 'stroke-width:1.2');
+    fan.insertBefore(line, fan.firstChild);
+    for (let col = 0; col < 8; col++) {
+      const dot = document.createElementNS(NS, 'circle');
+      dot.setAttribute('cx', String(182 + col * 18));
+      dot.setAttribute('cy', String(y));
+      dot.setAttribute('r', '6.5');
+      dot.setAttribute('fill', (row + col) % 3 === 0 ? '#69ffce' : (row + col) % 3 === 1 ? '#ffc675' : '#bc99ff');
+      fan.appendChild(dot);
+    }
+  }
+</script>
+</body>
+</html>

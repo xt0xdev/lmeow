@@ -1,4 +1,4 @@
-import { BACKUP_PUBKEY_BYTES, BACKUP_SIG_BYTES, BURN_ID_BYTES, HASH_BYTES, PUBKEY_BYTES, SIG_BYTES, decodeAddress, encodeAddress, fromHex, isValidAddress, minFee, toHex, tokenIdOf } from '../core/index.ts';
+import { BACKUP_PUBKEY_BYTES, BACKUP_SIG_BYTES, BURN_ID_BYTES, HASH_BYTES, PUBKEY_BYTES, SIG_BYTES, SOLANA_SIG_BYTES, decodeAddress, encodeAddress, encodeSolanaOwner, fromHex, isValidAddress, minFee, toHex, tokenIdOf } from '../core/index.ts';
 import type { Params } from '../core/index.ts';
 import { getJson, NotFoundError } from './client.ts';
 import { readAccount, readBlock, readHistory, readTx } from './shapes.ts';
@@ -206,34 +206,85 @@ function tokenUnits(units: unknown, decimals: unknown): string {
   return frac ? `${whole}.${frac}` : whole;
 }
 
-function metadataRows(raw: unknown): string {
+function tokenHue(text: string): number {
+  let hash = 0;
+  for (const ch of text) hash = (hash * 33 + ch.charCodeAt(0)) >>> 0;
+  return hash % 360;
+}
+
+function metadataObject(raw: unknown): Record<string, unknown> | null {
   const text = String(raw ?? '').trim();
-  if (!text) return '<div><dt>Metadata</dt><dd>none</dd></div>';
-  let parsed: Record<string, unknown> | null = null;
+  if (!text) return null;
   try {
     const value = JSON.parse(text) as unknown;
-    if (value && typeof value === 'object' && !Array.isArray(value)) parsed = value as Record<string, unknown>;
+    if (value && typeof value === 'object' && !Array.isArray(value)) return value as Record<string, unknown>;
   } catch {
-    parsed = null;
+    return null;
+  }
+  return null;
+}
+
+function imageCid(value: unknown): string {
+  const match = /^ipfs:\/\/(b[a-z2-7]{50,120})$/i.exec(String(value ?? '').trim());
+  return match ? match[1].toLowerCase() : '';
+}
+
+function tokenImageCid(raw: unknown): string {
+  return imageCid(metadataObject(raw)?.image);
+}
+
+function tokenIconHtml(ticker: unknown, id: unknown, metadata: unknown): string {
+  const label = String(ticker ?? '').trim() || '?';
+  const seed = String(id ?? label);
+  const letters = esc(label.slice(0, 2).toUpperCase());
+  const hue = tokenHue(seed);
+  const placeholder = `<span class="token-icon placeholder" style="background:linear-gradient(135deg,hsl(${hue} 78% 58%),hsl(${(hue + 40) % 360} 70% 40%))" aria-hidden="true">${letters}</span>`;
+  const cid = tokenImageCid(metadata);
+  if (!cid) return `<span class="token-icon-slot">${placeholder}</span>`;
+  return `<span class="token-icon-slot">${placeholder}<img class="token-icon" src="/ipfs/${esc(cid)}" alt="" width="32" height="32"></span>`;
+}
+
+function websiteHref(value: unknown): string {
+  const text = String(value ?? '').trim();
+  if (!text) return '';
+  if (/^https:\/\/[^\s]+$/i.test(text) || /^http:\/\/[^\s]+$/i.test(text)) return text;
+  if (/^[a-z0-9.-]+\.[a-z]{2,}([/:?#][^\s]*)?$/i.test(text)) return `https://${text}`;
+  return '';
+}
+
+function bannerCid(raw: unknown): string {
+  return imageCid(metadataObject(raw)?.banner);
+}
+
+function tokenBannerHtml(raw: unknown): string {
+  const cid = bannerCid(raw);
+  if (!cid) return '';
+  return `<a class="token-banner-link" href="/ipfs/${esc(cid)}"><img class="token-banner" src="/ipfs/${esc(cid)}" alt="Banner"></a>`;
+}
+
+function metadataRows(raw: unknown, ticker?: unknown, id?: unknown): string {
+  const text = String(raw ?? '').trim();
+  const parsed = metadataObject(raw);
+  if (!text) {
+    return '<div><dt>Image</dt><dd>none</dd></div><div><dt>Banner</dt><dd>none</dd></div><div><dt>Website</dt><dd>none</dd></div><div><dt>Metadata</dt><dd>none</dd></div>';
   }
   if (!parsed) return `<div><dt>Metadata</dt><dd>${esc(text)}</dd></div>`;
-  const cidOf = (value: unknown) => {
-    const match = /^ipfs:\/\/(b[a-z2-7]{50,120})$/i.exec(String(value ?? '').trim());
-    return match ? match[1].toLowerCase() : '';
-  };
-  const link = (label: string, value: unknown) => {
-    const href = String(value ?? '').trim();
-    if (!href) return '';
-    const cid = cidOf(href);
-    if (cid && (label === 'Image' || label === 'Banner')) {
-      return `<div><dt>${esc(label)}</dt><dd><img class="token-art" src="/ipfs/${esc(cid)}" alt="${esc(label)}"><div><a href="/ipfs/${esc(cid)}">${esc(href)}</a></div></dd></div>`;
-    }
-    const safe = /^(https:\/\/|ipfs:\/\/)/i.test(href) ? href : '';
-    return safe
-      ? `<div><dt>${esc(label)}</dt><dd><a href="${esc(safe)}" rel="noreferrer">${esc(safe)}</a></dd></div>`
-      : `<div><dt>${esc(label)}</dt><dd>${esc(href)}</dd></div>`;
-  };
-  return `${link('Image', parsed.image)}${link('Banner', parsed.banner)}${link('URI', parsed.uri)}<div><dt>Metadata</dt><dd>${esc(text)}</dd></div>`;
+  const image = String(parsed.image ?? '').trim();
+  const imageCidValue = imageCid(image);
+  const imageRow = imageCidValue
+    ? `<div><dt>Image</dt><dd>${tokenIconHtml(ticker, id, raw)}<div><a href="/ipfs/${esc(imageCidValue)}">${esc(image)}</a></div></dd></div>`
+    : `<div><dt>Image</dt><dd>${image ? esc(image) : 'none'}</dd></div>`;
+  const banner = String(parsed.banner ?? '').trim();
+  const bannerCidValue = imageCid(banner);
+  const bannerRow = bannerCidValue
+    ? `<div><dt>Banner</dt><dd><a href="/ipfs/${esc(bannerCidValue)}"><img class="token-art" src="/ipfs/${esc(bannerCidValue)}" alt="Banner"></a><div><a href="/ipfs/${esc(bannerCidValue)}">${esc(banner)}</a></div></dd></div>`
+    : `<div><dt>Banner</dt><dd>${banner ? esc(banner) : 'none'}</dd></div>`;
+  const website = String(parsed.uri ?? parsed.website ?? '').trim();
+  const site = websiteHref(website);
+  const websiteRow = site
+    ? `<div><dt>Website</dt><dd><a href="${esc(site)}" rel="noreferrer">${esc(website)}</a></dd></div>`
+    : `<div><dt>Website</dt><dd>${website ? esc(website) : 'none'}</dd></div>`;
+  return `${imageRow}${bannerRow}${websiteRow}<div><dt>Metadata</dt><dd>${esc(text)}</dd></div>`;
 }
 
 function tokenLink(id: unknown, label?: unknown): string {
@@ -243,7 +294,7 @@ function tokenLink(id: unknown, label?: unknown): string {
 }
 
 function launchTokenId(ctx: ExplorerContext, tx: Record<string, unknown>): string | null {
-  if (Number(tx.type) !== 5 && Number(tx.type) !== 11) return null;
+  if (Number(tx.type) !== 5 && Number(tx.type) !== 11 && Number(tx.type) !== 12) return null;
   try {
     const tickerHex = String(tx.ticker ?? '');
     if (!/^[0-9a-fA-F]+$/.test(tickerHex) || tickerHex.length % 2 !== 0) return null;
@@ -262,7 +313,7 @@ function isRelease(tx: Record<string, unknown>): boolean {
 
 function isTokenTx(tx: Record<string, unknown>): boolean {
   const t = Number(tx.type);
-  return t === 5 || t === 6 || t === 7 || t === 11;
+  return t === 5 || t === 6 || t === 7 || t === 11 || t === 12 || t === 13 || t === 14 || t === 16 || t === 17 || t === 18 || t === 19;
 }
 
 function isDexTx(tx: Record<string, unknown>): boolean {
@@ -277,10 +328,22 @@ function groupedUnits(v: unknown): string {
 }
 
 function amountText(tx: Record<string, unknown>): string {
+  const t = Number(tx.type);
+  if (t === 18 || t === 19) return coins(tx.amount);
   if (isTokenTx(tx)) return `${esc(groupedUnits(tx.amount))} token units`;
-  if (Number(tx.type) === 9 && Number(tx.side) === 1) return `${esc(groupedUnits(tx.amount))} token units`;
-  if (Number(tx.type) === 10) return `${esc(groupedUnits(tx.amount))} LP`;
+  if (t === 9 && Number(tx.side) === 1) return `${esc(groupedUnits(tx.amount))} token units`;
+  if (t === 10) return `${esc(groupedUnits(tx.amount))} LP`;
   return coins(tx.amount);
+}
+
+function solanaOwnerText(tx: Record<string, unknown>): string {
+  const hex = String(tx.solanaOwner ?? '').toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(hex)) return hex;
+  try {
+    return encodeSolanaOwner(fromHex(hex));
+  } catch {
+    return hex;
+  }
 }
 
 // Byte size of a transaction from its JSON, by the layouts in rattle/RULES_FORMAT.md, F5.
@@ -302,12 +365,30 @@ export function txBytes(tx: Record<string, unknown>): number | null {
     case 4:
       return common + backup + BURN_ID_BYTES + 8 + BACKUP_SIG_BYTES;
     case 5:
-    case 11: {
+    case 11:
+    case 12: {
       const ticker = typeof tx.ticker === 'string' ? tx.ticker.length / 2 : 0;
       const name = typeof tx.name === 'string' ? tx.name.length / 2 : 0;
-      const metadata = Number(tx.type) === 11 && typeof tx.metadata === 'string' ? tx.metadata.length / 2 : 0;
-      return common + everyday + 8 + 4 + ticker + 4 + name + 1 + (Number(tx.type) === 11 ? 4 + metadata : 0) + SIG_BYTES;
+      const metadata = (Number(tx.type) === 11 || Number(tx.type) === 12) && typeof tx.metadata === 'string' ? tx.metadata.length / 2 : 0;
+      const authority = Number(tx.type) === 12 ? HASH_BYTES : 0;
+      return common + everyday + 8 + 4 + ticker + 4 + name + 1 + (Number(tx.type) === 11 || Number(tx.type) === 12 ? 4 + metadata : 0) + authority + SIG_BYTES;
     }
+    case 13:
+    case 14:
+      return common + everyday + HASH_BYTES + BURN_ID_BYTES + 8 + SIG_BYTES;
+    case 15:
+    case 16: {
+      const n = Array.isArray(tx.outputs) ? tx.outputs.length : 0;
+      return 1 + 1 + 8 + everyday + 1 + n * (HASH_BYTES + 8) + 8 + (Number(tx.type) === 16 ? HASH_BYTES : 0) + SIG_BYTES;
+    }
+    case 17:
+      return common + everyday + HASH_BYTES + HASH_BYTES + SOLANA_SIG_BYTES + 8 + SIG_BYTES;
+    case 18: {
+      const n = Array.isArray(tx.holders) ? tx.holders.length : 0;
+      return common + everyday + HASH_BYTES + 8 + 8 + 4 + n * (HASH_BYTES + 8) + 8 + SIG_BYTES;
+    }
+    case 19:
+      return common + everyday + HASH_BYTES + SOLANA_SIG_BYTES + 8 + SIG_BYTES;
     case 6:
       return common + everyday + HASH_BYTES + 8 + 4 + memo + SIG_BYTES;
     case 7:
@@ -330,6 +411,14 @@ function kindLabel(tx: Record<string, unknown>): string {
   if (t === 2) return 'Repeat transfer';
   if (t === 3) return 'Backup transfer';
   if (t === 5 || t === 11) return 'Token launch';
+  if (t === 12) return 'Mintable token launch';
+  if (t === 13) return 'Token mint';
+  if (t === 14) return 'Token burn';
+  if (t === 15) return 'LMEOW multi-send';
+  if (t === 16) return 'Token multi-send';
+  if (t === 17) return 'Reward claim';
+  if (t === 18) return 'Reward snapshot';
+  if (t === 19) return 'Reward bind';
   if (t === 6) return 'Token transfer';
   if (t === 7) return 'Repeat token transfer';
   if (t === 8) return 'Pool liquidity';
@@ -351,6 +440,30 @@ function kindNote(tx: Record<string, unknown>): string {
   }
   if (t === 5 || t === 11) {
     return 'A token launch. The amount is the token supply, not LMEOW. The fee is paid in LMEOW.';
+  }
+  if (t === 12) {
+    return 'A mintable token launch. Name, image, banner and website stay fixed. Supply can change later by mint or burn. The fee is paid in LMEOW.';
+  }
+  if (t === 13) {
+    return 'A token mint. The mint authority creates new units of a mintable token. The amount is in that token, not LMEOW. The fee is paid in LMEOW.';
+  }
+  if (t === 14) {
+    return 'A token burn. The holder destroys units of a mintable token. The amount is in that token, not LMEOW. The fee is paid in LMEOW.';
+  }
+  if (t === 15) {
+    return 'One LMEOW send that pays several addresses. The amount is the sum of the outputs. The fee is paid in LMEOW.';
+  }
+  if (t === 16) {
+    return 'One token send that pays several addresses. The amount is in that token, not LMEOW. The fee is paid in LMEOW.';
+  }
+  if (t === 17) {
+    return 'A holder reward claim. The tokens pay the LMEOW address bound to that Solana wallet. The fee is paid in LMEOW.';
+  }
+  if (t === 18) {
+    return 'A Solana LMEOW holder snapshot from the reward oracle. It opens claims for that token. The fee is paid in LMEOW.';
+  }
+  if (t === 19) {
+    return 'A bind of one Solana holder to one LMEOW address. Later snapshot awards pay that bound LMEOW counterpart. The fee is paid in LMEOW.';
   }
   if (t === 6 || t === 7) {
     return 'A token transfer. The amount is in that token, not LMEOW. The fee is paid in LMEOW.';
@@ -582,6 +695,11 @@ ${releaseNote}
 <div><dt>Amount</dt><dd>${amountText(tx)}</dd></div>
 ${tokenTxRow(ctx, tx)}
 ${release ? `<div><dt>Solana burn id</dt><dd class="mono">${esc(String(tx.burnId ?? ''))}</dd></div><div><dt>Tickets burned</dt><dd>${esc(tickets(String(tx.burnTickets ?? '0')))}</dd></div>` : feeRow}
+${Number(tx.type) === 13 ? `<div><dt>Mint id</dt><dd class="mono">${esc(String(tx.mintId ?? ''))}</dd></div>` : ''}
+${Number(tx.type) === 14 ? `<div><dt>Burn id</dt><dd class="mono">${esc(String(tx.burnId ?? ''))}</dd></div>` : ''}
+${Number(tx.type) === 17 || Number(tx.type) === 19 ? `<div><dt>Solana owner</dt><dd class="mono">${esc(solanaOwnerText(tx))}</dd></div>` : ''}
+${Number(tx.type) === 18 ? `<div><dt>Snapshot holders</dt><dd>${esc(String(Array.isArray(tx.holders) ? tx.holders.length : 0))}</dd></div>` : ''}
+${Array.isArray(tx.outputs) ? `<div><dt>Outputs</dt><dd>${tx.outputs.map((out) => `${addrLink(ctx, (out as { to?: unknown }).to)} ${esc(String((out as { amount?: unknown }).amount ?? ''))}`).join('<br>')}</dd></div>` : ''}
 ${size !== null ? `<div><dt>Size</dt><dd>${fmtInt(size)} bytes</dd></div>` : ''}
 <div><dt>Nonce</dt><dd>${esc(String(tx.nonce ?? ''))}</dd></div>
 ${memoRow(tx)}
@@ -616,6 +734,25 @@ async function tokenPage(ctx: ExplorerContext, key: string): Promise<PageResult>
   } catch (err) {
     if (!(err instanceof NotFoundError)) throw err;
   }
+  let holders: { address?: unknown; balance?: unknown }[] = [];
+  try {
+    const listed = await node(ctx, `/token/${id}/holders?limit=50`, (v) => {
+      if (!v || typeof v !== 'object') throw new Error('holders is not an object');
+      return v as { holders?: { address?: unknown; balance?: unknown }[] };
+    });
+    holders = Array.isArray(listed.holders) ? listed.holders : [];
+  } catch (err) {
+    if (!(err instanceof NotFoundError)) throw err;
+  }
+  let rewards: Record<string, unknown> | null = null;
+  try {
+    rewards = await node(ctx, `/token/${id}/rewards`, (v) => {
+      if (!v || typeof v !== 'object') throw new Error('rewards is not an object');
+      return v as Record<string, unknown>;
+    });
+  } catch (err) {
+    if (!(err instanceof NotFoundError)) throw err;
+  }
   const ticker = String(token.ticker ?? '');
   const name = String(token.name ?? '');
   const decimals = token.decimals;
@@ -631,8 +768,9 @@ async function tokenPage(ctx: ExplorerContext, key: string): Promise<PageResult>
   return {
     status: 200,
     title: ticker || 'Token',
-    body: `<h1>${esc(ticker || 'Token')}</h1>
+    body: `<h1 class="token-head">${tokenIconHtml(ticker, id, token.metadata)}<span>${esc(ticker || 'Token')}</span></h1>
 <p class="lead">${esc(name)}</p>
+${tokenBannerHtml(token.metadata)}
 ${searchBox(id)}
 <dl class="kv">
 <div><dt>CA</dt><dd class="mono">${esc(id)} <button type="button" class="copy-ca" data-copy-ca="${esc(id)}" title="Copy CA" aria-label="Copy CA"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="7" width="11" height="13" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M6 16H5.5A1.5 1.5 0 0 1 4 14.5v-10A1.5 1.5 0 0 1 5.5 3h9A1.5 1.5 0 0 1 16 4.5V6" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></button></dd></div>
@@ -642,9 +780,14 @@ ${searchBox(id)}
 <div><dt>Decimals</dt><dd>${esc(String(decimals ?? ''))}</dd></div>
 <div><dt>Supply</dt><dd>${esc(tokenUnits(token.supply, decimals))} ${esc(ticker)}</dd></div>
 <div><dt>Created</dt><dd>${createdLink}</dd></div>
-${metadataRows(token.metadata)}
+${token.mintable ? `<div><dt>Type</dt><dd>Mintable. Supply can change by mint or burn.</dd></div><div><dt>Mint authority</dt><dd>${addrLink(ctx, token.mintAuthority)}</dd></div><div><dt>Launch settings</dt><dd>Name, image, banner and website are fixed. Supply can change.</dd></div>` : `<div><dt>Launch settings</dt><dd>Name, supply, image, banner and website are fixed.</dd></div>`}
+${metadataRows(token.metadata, ticker, id)}
 ${poolRows}
-</dl>`,
+${rewards ? `<div><dt>Reward vault</dt><dd>${esc(tokenUnits(rewards.remaining, decimals))} ${esc(ticker)}${rewards.openHeight === null || rewards.openHeight === undefined ? (rewards.graduatedHeight ? '. Waiting for the Solana LMEOW oracle snapshot.' : '. Opens after the first pool and the Solana oracle snapshot.') : `. Solana snapshot at block ${esc(String(rewards.openHeight))}.`}</dd></div>` : ''}
+</dl>
+<h2>Holders</h2>
+${holders.length === 0 ? '<p class="quiet">No holders yet.</p>' : `<div class="scroll"><table><thead><tr><th>Address</th><th>Balance</th></tr></thead><tbody>${holders.map((h) => `<tr><td>${addrLink(ctx, h.address)}</td><td class="num">${esc(tokenUnits(h.balance, decimals))} ${esc(ticker)}</td></tr>`).join('')}</tbody></table></div>`}
+${rewards && Array.isArray(rewards.holders) && rewards.holders.length ? `<h2>Solana snapshot</h2><div class="scroll"><table><thead><tr><th>Solana owner</th><th>Bound LMEOW</th><th>LMEOW held</th><th>Share</th><th>Claimed</th></tr></thead><tbody>${(rewards.holders as { owner?: string; lmeow?: string | null; platformBalance?: string; amount?: string; claimed?: boolean }[]).map((h) => `<tr><td class="mono">${esc(String(h.owner ?? ''))}</td><td class="mono">${esc(String(h.lmeow ?? 'unbound'))}</td><td class="num">${esc(String(h.platformBalance ?? ''))}</td><td class="num">${esc(tokenUnits(h.amount, decimals))} ${esc(ticker)}</td><td>${h.claimed ? 'yes' : 'no'}</td></tr>`).join('')}</tbody></table></div>` : ''}`,
   };
 }
 
@@ -666,11 +809,14 @@ async function addressPage(ctx: ExplorerContext, text: string, paging: Paging): 
     .map((h) => {
       const tx = h.tx ?? {};
       const release = isRelease(tx);
-      const incoming = addr(ctx, String(tx.to ?? '')) === text;
+      const outputs = Array.isArray(tx.outputs) ? tx.outputs as { to?: unknown; amount?: unknown }[] : [];
+      const incoming = outputs.length > 0 ? outputs.some((out) => addr(ctx, String(out.to ?? '')) === text) && addr(ctx, String(tx.from ?? '')) !== text : addr(ctx, String(tx.to ?? '')) === text;
+      const paid = outputs.find((out) => addr(ctx, String(out.to ?? '')) === text);
+      const shownTx = paid ? { ...tx, amount: paid.amount } : tx;
       const kind = release ? kindLabel(tx) : `${incoming ? 'Received' : 'Sent'}, ${kindLabel(tx).toLowerCase()}`;
       const other = release && incoming ? `burn ${esc(shortId(String(tx.burnId ?? ''), 8))}` : incoming ? addrLink(ctx, tx.from, true) : addrLink(ctx, tx.to, true);
       const height = h.height !== null && Number.isSafeInteger(h.height) && h.height >= 0 ? `<a href="/explorer/block/${h.height}">${fmtInt(h.height)}</a>` : 'mempool';
-      return `<tr${release ? ' class="release"' : ''}><td data-label="Kind">${kind}</td><td data-label="Block" class="num">${height}</td><td data-label="Id" class="mono">${txLink(h.txid)}</td><td data-label="Other side">${other}</td><td data-label="Amount" class="num">${amountText(tx)}</td><td data-label="Fee" class="num">${release ? 'none' : coins(tx.fee)}</td><td data-label="Size" class="num">${sizeText(tx)}</td></tr>`;
+      return `<tr${release ? ' class="release"' : ''}><td data-label="Kind">${kind}</td><td data-label="Block" class="num">${height}</td><td data-label="Id" class="mono">${txLink(h.txid)}</td><td data-label="Other side">${other}</td><td data-label="Amount" class="num">${amountText(shownTx)}</td><td data-label="Fee" class="num">${release ? 'none' : coins(tx.fee)}</td><td data-label="Size" class="num">${sizeText(tx)}</td></tr>`;
     })
     .join('');
   const keyRow =
